@@ -46,6 +46,20 @@ export const thumbnail = (image: Buffer): Promise<Buffer> =>
     .webp({ quality: PHOTO_QUALITY })
     .toBuffer();
 
+/** Só em `--mode e2e`: os testes usam a família de exemplo, nunca a real. */
+export function testDataPlugin(): Plugin {
+  return {
+    name: 'arvore-familiar:dados-de-teste',
+    apply: (_config, { command, mode }) => command === 'serve' && mode === 'e2e',
+    enforce: 'pre',
+    transform(_code, id) {
+      if (!id.replaceAll('\\', '/').endsWith('/src/data/family.json')) return null;
+      const file = new URL('../fixtures/legacy-family.json', import.meta.url);
+      return { code: readFileSync(file, 'utf8'), map: null };
+    },
+  };
+}
+
 /**
  * Só no build: troca `family.json` pela cópia pública e publica cada foto como
  * um WebP pequeno em `fotos/`, com nome que não identifica a pessoa.

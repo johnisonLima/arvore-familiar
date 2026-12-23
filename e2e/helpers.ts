@@ -37,8 +37,9 @@ export async function analyzeAccessibility(page: Page): Promise<AxeViolation[]> 
   });
 }
 
+/** Família de exemplo, servida no lugar da real em `--mode e2e` (vite.config.ts). */
 export const seed = JSON.parse(
-  readFileSync(new URL('../src/data/family.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../fixtures/legacy-family.json', import.meta.url), 'utf8'),
 ) as FamilyData;
 
 export interface OpenOptions {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fixture from '../../fixtures/family.fixture.json';
-import familyJson from '../data/family.json';
+import familyJson from '../../fixtures/legacy-family.json';
 import { loadFamilyData } from '../data/load';
 import { buildFamilyGraph } from '../domain/graph';
 import { buildTreeLayout } from './tree';
@@ -159,7 +159,7 @@ describe('buildTreeLayout — fixture sintética', () => {
   });
 });
 
-describe('buildTreeLayout — seed real', () => {
+describe('buildTreeLayout — família de exemplo', () => {
   it('posiciona a família migrada', () => {
     const layout = buildTreeLayout(seedGraph, 'p-antonio-albuquerque');
 

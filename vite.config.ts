@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
-import { publicDataPlugin } from './scripts/public-data-plugin';
+import { publicDataPlugin, testDataPlugin } from './scripts/public-data-plugin';
 
 export default defineConfig({
   base: '/arvore-familiar/',
-  plugins: [publicDataPlugin()],
+  plugins: [publicDataPlugin(), testDataPlugin()],
 });

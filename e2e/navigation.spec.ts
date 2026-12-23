@@ -96,11 +96,21 @@ test('o link vale mais que a última visita', async ({ page }) => {
 });
 
 test('link com id antigo abre a pessoa e corrige o endereço', async ({ page }) => {
-  await openApp(page, { admin: false });
-  const joelson = 'p-joelson-almeida-lima';
+  await openApp(page, {
+    admin: false,
+    document: {
+      schemaVersion: 1,
+      meta: { title: 'Atual', rootPersonId: 'a' },
+      persons: {
+        a: { id: 'a', name: 'Ana' },
+        'p-joelson-almeida-lima': { id: 'p-joelson-almeida-lima', name: 'Joelson' },
+      },
+      unions: { u: { id: 'u', partners: ['a'], children: ['p-joelson-almeida-lima'] } },
+    },
+  });
   await page.goto('/?pessoa=p-rafael-costa');
-  await expect(hudName(page)).toHaveText(seed.persons[joelson].name);
-  await expect(page).toHaveURL(new RegExp(`pessoa=${joelson}$`));
+  await expect(hudName(page)).toHaveText('Joelson');
+  await expect(page).toHaveURL(/pessoa=p-joelson-almeida-lima$/);
 });
 
 test('cópia local com ids antigos é atualizada ao abrir', async ({ page }) => {

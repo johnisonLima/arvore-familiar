@@ -171,11 +171,14 @@ describe('redactPrivateData', () => {
   });
 
   it('mantém dados de pessoas não privadas', () => {
-    const redacted = redactPrivateData(seed);
+    // Data fixa: a família de exemplo tem menores, e a idade muda com o tempo.
+    const today = new Date(2060, 0, 1);
+    const redacted = redactPrivateData(seed, today);
     expect(redacted.persons['p-antonio-albuquerque']).toEqual(
       seed.persons['p-antonio-albuquerque'],
     );
-    expect(hasPrivatePeople(seed)).toBe(false);
+    expect(redacted.persons).toEqual(seed.persons);
+    expect(hasPrivatePeople(seed, today)).toBe(false);
   });
 
   it('gera documento exportável que passa na validação', () => {

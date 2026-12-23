@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import legacyJson from '../../fixtures/legacy-family.json';
 import type { FamilyData } from '../domain/types';
 import { validateFamilyData } from '../domain/validate';
-import familyJson from './family.json';
-import { FORMER_PERSON_IDS, FORMER_UNION_IDS, resolvePersonId, upgradeFormerIds } from './former-ids';
+import { resolvePersonId, upgradeFormerIds } from './former-ids';
 import { loadFamilyData } from './load';
 
 const legacy = loadFamilyData(legacyJson);
@@ -54,15 +53,13 @@ describe('upgradeFormerIds', () => {
   });
 });
 
-describe('ids atuais', () => {
-  it('a família publicada não usa ids antigos e reconhece todos eles', () => {
-    const family = loadFamilyData(familyJson);
-    for (const [oldId, newId] of FORMER_PERSON_IDS) {
-      expect(family.persons).not.toHaveProperty(oldId);
-      if (family.persons[newId]) expect(resolvePersonId(family, oldId)).toBe(newId);
+describe('resolvePersonId', () => {
+  it('aceita ids atuais e antigos e recusa os que não existem', () => {
+    const data = upgradeFormerIds(old());
+    expect(resolvePersonId(data, 'p-joelson-almeida-lima')).toBe('p-joelson-almeida-lima');
+    expect(resolvePersonId(data, 'p-rafael-costa')).toBe('p-joelson-almeida-lima');
+    for (const id of ['p-sofia-costa', 'nada', 'constructor', '', null]) {
+      expect(resolvePersonId(data, id)).toBeNull();
     }
-    for (const oldId of FORMER_UNION_IDS.keys()) expect(family.unions).not.toHaveProperty(oldId);
-    expect(resolvePersonId(family, 'constructor')).toBeNull();
-    expect(resolvePersonId(family, null)).toBeNull();
   });
 });

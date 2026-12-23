@@ -420,3 +420,18 @@ Data: 2026-12-22
 - O editor reduz fotos grandes para 640 px no envio. As fotos enviadas antes disso não foram alteradas.
 - Os `<img>` são reaproveitados entre redesenhos, e uma foto que falha dá lugar às iniciais.
 - A cópia pública traz endereços do site no lugar das fotos: mais um motivo para não usá-la como fonte (ADR-024).
+
+## ADR-028 — Testes obrigatórios antes de publicar, sem dados reais
+
+Data: 2026-12-22
+
+**Decisão:** o workflow do GitHub Pages só gera e publica o site depois de typecheck, testes unitários e E2E. Os testes usam as famílias de `fixtures/`; no E2E, o Vite roda em `--mode e2e` e serve `fixtures/legacy-family.json` no lugar de `family.json`.
+
+**Motivo:** os testes liam a família real, que muda sempre. Ficaram quebrados sem aviso, porque a publicação não os rodava.
+
+**Consequências:**
+
+- Editar a família não quebra a suíte. `src/data/family.test.ts` verifica apenas se o documento real é válido e publicável.
+- Capturas de tela enviadas como artefato em caso de falha mostram só a família de exemplo.
+- O E2E usa a porta 4175, para não testar por engano um `npm run preview` aberto na 4173.
+- Testes que dependem de idade usam data fixa.

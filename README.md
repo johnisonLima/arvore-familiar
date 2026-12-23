@@ -14,7 +14,8 @@ Requer Node.js 20 ou superior.
 npm install
 npm run dev        # servidor Vite
 npm test           # testes unitários (domínio, layout, formatação, persistência e edição)
-npm run test:e2e   # testes E2E com Playwright (sobe o Vite na porta 4173)
+npm run test:e2e   # testes E2E com Playwright (sobe o Vite na porta 4175)
+npm run check      # typecheck + todos os testes, como no GitHub
 npm run bench      # benchmark de grafo/layout em famílias sintéticas
 npm run build      # typecheck + build estático
 npm run generate:data  # gera fixtures/legacy-family.json a partir do seed legado
@@ -130,8 +131,11 @@ Acima de 120 nós no layout, a árvore renderiza apenas os cartões e arestas pr
 
 ## Testes
 
+- A cada push na `main`, o GitHub roda typecheck, testes unitários e E2E antes de publicar. Se algo falhar, o site no ar não muda; os detalhes ficam na aba **Actions**.
+- Os testes usam famílias de exemplo (`fixtures/`), nunca a real: acrescentar ou renomear pessoas não os quebra. Só `src/data/family.test.ts` lê o `family.json`, para conferir se ele é válido e pode ser publicado.
+- Na primeira vez, instale o navegador dos testes com `npx playwright install chromium`.
 - `npm test` roda o Vitest apenas em `src/**/*.test.ts`.
-- `npm run test:e2e` roda o Playwright em Chromium contra o Vite na porta 4173, cobrindo árvore, editor, acessibilidade com axe-core, segurança/importação e culling/performance.
+- `npm run test:e2e` roda o Playwright em Chromium contra o Vite na porta 4175, cobrindo árvore, editor, acessibilidade com axe-core, segurança/importação e culling/performance.
 - Falhas geram trace e screenshot em `test-results/`, ignorado pelo Git.
 
 ## Decisões aprovadas
@@ -152,7 +156,7 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 ```text
 .
 ├── index.html                             # entrada Vite + CSP
-├── playwright.config.ts                   # E2E em 127.0.0.1:4173
+├── playwright.config.ts                   # E2E em 127.0.0.1:4175
 ├── vitest.config.ts                       # testes unitários em src/**/*.test.ts
 ├── public/
 │   └── _headers                           # CSP e cabeçalhos de hospedagem

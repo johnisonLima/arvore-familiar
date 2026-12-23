@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import familyJson from './family.json';
+import familyJson from '../../fixtures/legacy-family.json';
 import { loadFamilyData } from './load';
 import { LEGACY_ROOT } from './legacy-seed';
 import { migrateLegacyFamily, parseLegacyYears } from './migrate-v0';
@@ -84,7 +84,7 @@ describe('migrateLegacyFamily', () => {
     expect(descendantsOf(graph, 'p-antonio-albuquerque')).toHaveLength(16);
   });
 
-  it('mantém family.json sincronizado com a migração', () => {
+  it('mantém fixtures/legacy-family.json sincronizado com a migração', () => {
     expect(familyJson.persons).toEqual(data.persons);
     expect(familyJson.unions).toEqual(data.unions);
     expect(loadFamilyData(familyJson).schemaVersion).toBe(1);
