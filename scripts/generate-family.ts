@@ -13,7 +13,8 @@ if (!validation.ok) {
   }
   process.exitCode = 1;
 } else {
-  const output = new URL('../src/data/family.json', import.meta.url);
+  // Nunca em src/data/family.json: lá está a família real, que não é gerada.
+  const output = new URL('../fixtures/legacy-family.json', import.meta.url);
   writeFileSync(output, `${JSON.stringify(result.data, null, 2)}\n`, 'utf8');
   const childLinks = Object.values(result.data.unions).reduce(
     (total, union) => total + union.children.length,

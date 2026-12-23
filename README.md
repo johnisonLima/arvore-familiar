@@ -17,7 +17,7 @@ npm test           # testes unitários (domínio, layout, formatação, persist�
 npm run test:e2e   # testes E2E com Playwright (sobe o Vite na porta 4173)
 npm run bench      # benchmark de grafo/layout em famílias sintéticas
 npm run build      # typecheck + build estático
-npm run generate:data  # regenera src/data/family.json a partir do seed legado
+npm run generate:data  # gera fixtures/legacy-family.json a partir do seed legado
 ```
 
 A página inicial carrega o seed real em modo público, sem controles de edição, importação ou exportação. Para usar os controles administrativos, acrescente `?admin=1` ao endereço. Esse modo apenas oculta controles no cliente; GitHub Pages não oferece autenticação, então o parâmetro não protege os dados contra alguém que inspecione a aplicação. Use `?familia=fixture` para abrir a fixture sintética, que exercita segundo casamento, meios-irmãos, união sem filhos e união monoparental:
@@ -54,10 +54,17 @@ Para editar, use `npm run dev` com `?admin=1`, exporte o JSON e substitua `src/d
 
 O painel `▤ Dados` fica no canto inferior esquerdo:
 
-- **Importar JSON** aceita um documento familiar puro (ou o envelope interno). O arquivo é validado antes de substituir a árvore; erros aparecem no painel. Também é possível arrastar um `.json` para a tela.
+- **Importar JSON** aceita um documento familiar puro (ou o envelope interno). O arquivo é validado antes de substituir a árvore; erros aparecem no painel. No modo `?admin=1`, também é possível arrastar um `.json` para a tela.
 - **Exportar JSON** baixa o documento formatado, com chaves ordenadas para gerar arquivos estáveis.
 - **Exportar sem privados** gera a mesma cópia pública do site: remove datas, locais, biografia, foto e apelidos de pessoas privadas e menores de idade, mantendo `id` e `nome` para que as uniões continuem válidas.
-- **Restaurar exemplo** remove a cópia local e as preferências, voltando ao seed embutido.
+- **Voltar ao original** remove a cópia local e as preferências, voltando ao `family.json` do projeto.
+
+As edições ficam só no navegador até serem exportadas. Para não perdê-las:
+
+- O botão `▤ Dados` mostra **não exportado** enquanto a árvore for diferente do `family.json` e do último arquivo exportado, e avisa quando o `family.json` é mais novo que a cópia local.
+- Importar ou voltar ao original com alterações pendentes pede confirmação e oferece baixar uma cópia antes.
+- Se outra aba alterar a árvore, esta para de salvar até ser recarregada.
+- Uma cópia local ilegível pode ser baixada antes de ser substituída.
 
 O `localStorage` guarda dois registros independentes:
 
@@ -185,7 +192,7 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 │   └── data/
 │       ├── legacy-seed.ts                 # cópia fiel do seed do HTML legado
 │       ├── migrate-v0.ts                  # migração linhagem única → uniões
-│       ├── family.json                    # seed migrado (25 pessoas, 8 uniões)
+│       ├── family.json                    # a família real; nunca é gerada
 │       └── load.ts                        # parse + validação
 ├── e2e/
 │   ├── helpers.ts                         # seed, storage, axe e família sintética
@@ -198,7 +205,7 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 │   ├── README.md
 │   └── family.fixture.json                # cenários sintéticos (2º casamento etc.)
 ├── scripts/
-│   ├── generate-family.ts                 # regenera family.json
+│   ├── generate-family.ts                 # migra o seed legado para fixtures/
 │   └── benchmark-layout.ts                # grafo/layout em famílias de 500 e 2k
 ├── docs/
 │   ├── decisions.md                       # ADRs

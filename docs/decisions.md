@@ -371,3 +371,20 @@ Data: 2026-12-22
 - Metadados de fotos são removidos sem recompressão; só a orientação é mantida, quando necessária. Foto ilegível interrompe o build.
 - Cópias públicas levam `meta.redacted`, e o build as recusa como fonte, para evitar a perda dos dados originais.
 - O histórico do Git ainda contém as fotos com metadados. Antes de tornar o repositório público, é preciso reescrevê-lo.
+
+## ADR-025 — Proteção contra perda de alterações
+
+Data: 2026-12-22
+
+**Decisão:** o app compara o documento em edição com o `family.json` embutido e com a última exportação (`src/storage/backup-state.ts`). Enquanto o conteúdo existir só no navegador, o painel avisa, e qualquer ação que o descarte pede confirmação.
+
+**Motivo:** sem servidor, o caminho até o site é exportar o JSON e substituir o arquivo. Nada indicava que essa etapa faltava, e várias ações apagavam a cópia local sem perguntar.
+
+**Consequências:**
+
+- A comparação usa uma impressão digital do conteúdo, sem `updatedAt` nem ordem de chaves. A última exportada fica em `arvore-familiar:exported`.
+- Conteúdo diferente com `updatedAt` do arquivo igual ou posterior ao da cópia significa que o projeto mudou.
+- O registro indica que o download foi iniciado; o navegador não informa se o arquivo foi guardado.
+- Alterada em outra aba, a árvore deixa de ser salva nesta até recarregar. Não há mesclagem.
+- `generate:data` grava em `fixtures/legacy-family.json`, nunca em `src/data/family.json`.
+- Arrastar um JSON para a tela só funciona com `?admin=1`.

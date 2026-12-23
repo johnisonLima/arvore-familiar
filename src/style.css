@@ -1088,6 +1088,43 @@ select {
   outline-offset: 2px;
 }
 
+.data-panel__backup,
+.data-panel__question {
+  margin: 10px 0 0;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.data-panel__backup.needs-attention,
+.data-panel__question {
+  border-color: hsl(34 80% 45% / 0.6);
+  background: hsl(34 80% 50% / 0.12);
+}
+
+/* Com uma pergunta aberta, só as respostas dela ficam disponíveis. */
+.data-panel__question:not([hidden]) ~ .data-panel__actions { display: none; }
+
+.data-panel__backup-title { margin: 0; font-size: 12.5px; font-weight: 600; }
+.data-panel__backup-detail { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted-strong); }
+
+.data-panel__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.data-panel__badge {
+  margin-left: 7px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: hsl(34 85% 78%);
+  color: #3a2406;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .data-panel__error {
   max-height: 160px;
   margin-top: 10px;

@@ -8,6 +8,20 @@ export interface DataStatus {
   detail?: string;
 }
 
+export interface PanelQuestion {
+  title: string;
+  details: string[];
+  /** A primeira opção recebe o foco: deve ser a mais segura. */
+  choices: Array<{ value: string; label: string; danger?: boolean }>;
+}
+
+export interface BackupNotice {
+  title: string;
+  detail: string;
+  /** Marca o botão "Dados" enquanto houver trabalho guardado só no navegador. */
+  attention: boolean;
+}
+
 export interface DataPanelOptions {
   onAction(action: DataAction, file?: File): void;
   enabled?: boolean;
@@ -17,6 +31,9 @@ export interface DataPanel {
   setStatus(status: DataStatus): void;
   showError(title: string, details?: string[]): void;
   setBusy(busy: boolean): void;
+  setBackup(notice: BackupNotice | null): void;
+  /** Pergunta no próprio painel; fechar o painel responde `null`. */
+  ask(question: PanelQuestion): Promise<string | null>;
   close(): void;
   destroy(): void;
 }
@@ -44,7 +61,7 @@ export function createDataPanel(options: DataPanelOptions): DataPanel {
   const statusRow = element('p', 'data-panel__status');
   statusRow.setAttribute('aria-live', 'polite');
   const statusDot = element('span', 'data-panel__dot data-panel__dot--session');
-  const statusText = element('span', 'data-panel__status-text', 'Documento de exemplo');
+  const statusText = element('span', 'data-panel__status-text', 'Documento original');
   statusRow.append(statusDot, statusText);
 
   const detail = element('p', 'data-panel__detail');
@@ -89,7 +106,24 @@ export function createDataPanel(options: DataPanelOptions): DataPanel {
     input.value = '';
   });
 
-  actionButton('Restaurar exemplo', 'reset', 'is-danger');
+  actionButton('Voltar ao original', 'reset', 'is-danger');
+
+  const backup = element('div', 'data-panel__backup');
+  backup.hidden = true;
+  const question = element('div', 'data-panel__question');
+  question.hidden = true;
+  question.setAttribute('role', 'group');
+  let answer: ((value: string | null) => void) | null = null;
+  let attention = false;
+
+  const settle = (value: string | null): void => {
+    const resolve = answer;
+    if (!resolve) return;
+    answer = null;
+    question.hidden = true;
+    question.replaceChildren();
+    resolve(value);
+  };
 
   const error = element('div', 'data-panel__error');
   error.hidden = true;
@@ -101,16 +135,23 @@ export function createDataPanel(options: DataPanelOptions): DataPanel {
   toggle.setAttribute('aria-controls', body.id);
   toggle.title = 'Importar, exportar ou restaurar o documento';
 
-  body.append(heading, statusRow, detail, actions, error, input);
+  body.append(heading, statusRow, detail, backup, question, actions, error, input);
   panel.append(body, toggle);
   panel.hidden = options.enabled === false;
   document.body.append(panel);
 
+  const renderToggle = (): void => {
+    toggle.textContent = `${body.hidden ? '▤' : '▾'} Dados`;
+    toggle.classList.toggle('needs-attention', attention);
+    if (attention) toggle.append(element('span', 'data-panel__badge', 'não exportado'));
+  };
+
   const setOpen = (open: boolean): void => {
     body.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
-    toggle.textContent = open ? '▾ Dados' : '▤ Dados';
     panel.classList.toggle('is-open', open);
+    renderToggle();
+    if (!open) settle(null);
   };
 
   toggle.addEventListener('click', () => setOpen(body.hidden !== false));
@@ -160,11 +201,51 @@ export function createDataPanel(options: DataPanelOptions): DataPanel {
       for (const button of actionButtons) button.disabled = busy;
     },
 
+    setBackup(notice: BackupNotice | null): void {
+      attention = notice?.attention === true;
+      backup.hidden = notice === null;
+      backup.classList.toggle('needs-attention', attention);
+      backup.replaceChildren(
+        ...(notice
+          ? [
+              element('p', 'data-panel__backup-title', notice.title),
+              element('p', 'data-panel__backup-detail', notice.detail),
+            ]
+          : []),
+      );
+      renderToggle();
+    },
+
+    ask({ title, details, choices }: PanelQuestion): Promise<string | null> {
+      settle(null);
+      const buttons = choices.map(({ value, label, danger }) => {
+        const button = element('button', `data-panel__action${danger ? ' is-danger' : ''}`, label);
+        button.type = 'button';
+        button.addEventListener('click', () => settle(value));
+        return button;
+      });
+      const row = element('div', 'data-panel__choices');
+      row.append(...buttons);
+      question.setAttribute('aria-label', title);
+      question.replaceChildren(
+        element('p', 'data-panel__backup-title', title),
+        ...details.map((line) => element('p', 'data-panel__backup-detail', line)),
+        row,
+      );
+      question.hidden = false;
+      setOpen(true);
+      buttons[0]?.focus();
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    },
+
     close(): void {
       setOpen(false);
     },
 
     destroy(): void {
+      settle(null);
       document.removeEventListener('pointerdown', onDocumentPointerDown);
       document.removeEventListener('keydown', onDocumentKeyDown);
       panel.remove();

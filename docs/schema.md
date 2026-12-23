@@ -296,7 +296,7 @@ Critérios de teste da migração:
 - `unionsOfPerson(carlos)` tem 1 união no seed.
 - A união de Fernanda + Tiago existe e tem zero filhos.
 
-O resultado está em `src/data/family.json` e é reproduzível com:
+`src/data/family.json` hoje guarda a família real e não é mais o resultado da migração. O seed migrado é gerado em `fixtures/legacy-family.json` com:
 
 ```bash
 npm run generate:data

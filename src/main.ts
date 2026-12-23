@@ -11,7 +11,8 @@ import {
   type TreeViewMode,
   type TreeView,
 } from './view/tree-view';
-import { createFamilyDocumentStore } from './storage/document-store';
+import { backupState, createExportLog, type BackupState } from './storage/backup-state';
+import { createFamilyDocumentStore, DOCUMENT_STORAGE_KEY } from './storage/document-store';
 import { browserLocalStorage, resolveBrowserStorage } from './storage/key-value';
 import { createViewStore } from './storage/view-store';
 import { downloadText } from './storage/download';
@@ -51,6 +52,79 @@ const viewStore = createViewStore(resolvedStorage.storage, resolvedStorage.persi
 let current: FamilyData | null = null;
 let view: TreeView | null = null;
 let importing = false;
+/** A última gravação falhou: recarregar perderia alterações. */
+let unsaved = false;
+/** Outra aba gravou o documento; salvar daqui apagaria o trabalho dela. */
+let changedElsewhere = false;
+
+const exportLog = createExportLog(resolvedStorage.storage);
+/** `family.json` embutido; só é comparado no modo de administração. */
+let project: FamilyData | null = null;
+
+/** Situação da cópia local; `null` quando não se aplica (visitante ou fixture). */
+function currentBackup(): BackupState | null {
+  if (!adminMode || fixtureMode || !current) return null;
+  project ??= loadFamilyData(familyJson);
+  return backupState(current, project, exportLog.last());
+}
+
+function refreshBackup(): void {
+  const state = currentBackup();
+  if (!state || !project) {
+    panel.setBackup(null);
+    return;
+  }
+  if (state.projectNewer) {
+    panel.setBackup({
+      attention: state.pending,
+      title: 'O family.json do projeto é mais novo',
+      detail: state.pending
+        ? 'Você está vendo a cópia deste navegador, que é diferente e não foi exportada. Exporte-a se quiser guardá-la e depois use "Voltar ao original".'
+        : 'Você está vendo a cópia deste navegador. Use "Voltar ao original" para abrir a do projeto.',
+    });
+    return;
+  }
+  if (state.pending) {
+    panel.setBackup({
+      attention: true,
+      title: 'Há alterações não exportadas',
+      detail: project.meta.redacted
+        ? 'Elas existem só neste navegador. Exporte o JSON para guardá-las.'
+        : 'Elas existem só neste navegador. Exporte o JSON e substitua src/data/family.json.',
+    });
+    return;
+  }
+  panel.setBackup({
+    attention: false,
+    title: state.synced ? 'Igual ao arquivo do projeto' : 'Alterações exportadas',
+    detail: state.synced
+      ? 'Não há nada a exportar.'
+      : 'Falta substituir src/data/family.json pelo arquivo baixado.',
+  });
+}
+
+/**
+ * Antes de descartar a cópia atual. Devolve `false` se a pessoa desistir ou se
+ * o download pedido falhar.
+ */
+async function confirmDiscard(action: string, extra: string[] = []): Promise<boolean> {
+  const pending = currentBackup()?.pending === true;
+  if (!pending && extra.length === 0) return true;
+  const choice = await panel.ask({
+    title: `${action}?`,
+    details: [
+      ...extra,
+      ...(pending ? ['As alterações deste navegador não foram exportadas e serão perdidas.'] : []),
+    ],
+    choices: [
+      { value: 'download', label: 'Baixar cópia e continuar' },
+      { value: 'discard', label: 'Continuar sem cópia', danger: true },
+      { value: 'cancel', label: 'Cancelar' },
+    ],
+  });
+  if (choice === 'download') return exportDocument(false);
+  return choice === 'discard';
+}
 
 const editor = createEditorPanel({
   onApply: (data, focus) => applyDocument(data, focus),
@@ -122,6 +196,13 @@ interface RenderOptions {
 }
 
 function applyDocument(next: FamilyData, focus?: EditorFocus): boolean {
+  if (changedElsewhere) {
+    editor.showError('A árvore foi alterada em outra aba', [
+      'Esta alteração não foi salva, para não apagar o que foi feito lá. Copie o que digitou e recarregue a página.',
+    ]);
+    return false;
+  }
+
   const updated: FamilyData = {
     ...next,
     meta: { ...next.meta, updatedAt: new Date().toISOString() },
@@ -159,6 +240,8 @@ function applyDocument(next: FamilyData, focus?: EditorFocus): boolean {
   }
 
   const saved = documentStore.save(updated);
+  unsaved = !saved.ok || !documentStore.persistent;
+  refreshBackup();
 
   if (saved.ok && documentStore.persistent) {
     const moment = formatMoment(saved.savedAt);
@@ -221,23 +304,30 @@ function render(data: FamilyData, options: RenderOptions = {}): void {
   syncLocation(view.getState().rootId, 'replace');
   editor.setDocument(data, { personId: view.getState().rootId });
   if (editor.isOpen()) view.setEditing(true);
+  refreshBackup();
 }
 
-function exportDocument(redact: boolean): void {
-  if (!current) return;
+function exportDocument(redact: boolean): boolean {
+  if (!current) return false;
 
   try {
     const data = redact ? toPublicDocument(current) : current;
     const isPublic = data.meta.redacted === true;
     const filename = exportFileName(data, isPublic ? { suffix: 'sem-privados' } : {});
     downloadText(filename, serializeFamilyData(data));
+    if (!redact && !fixtureMode) {
+      exportLog.record(data);
+      refreshBackup();
+    }
     panel.setStatus({
       tone: 'local',
       title: isPublic ? 'Exportado sem dados privados' : 'Documento exportado',
       detail: isPublic ? `${filename}. Não use para substituir o family.json.` : filename,
     });
+    return true;
   } catch (error) {
     panel.showError('Falha ao exportar', [errorMessage(error)]);
+    return false;
   }
 }
 
@@ -261,9 +351,17 @@ async function importDocument(file: File): Promise<void> {
 
   try {
     const data = await readFamilyFile(file);
+    const losesPrivate = data.meta.redacted === true && !current?.meta.redacted && !fixtureMode;
+    const confirmed = await confirmDiscard(
+      `Substituir a árvore por ${file.name}`,
+      losesPrivate ? ['Este arquivo é uma cópia pública, sem os dados privados e das crianças.'] : [],
+    );
+    if (!confirmed) return;
     leaveFixtureMode();
     editor.close();
     const saved = documentStore.save(data);
+    unsaved = !saved.ok || !documentStore.persistent;
+    changedElsewhere = false;
     viewStore.clear();
     render(data, { generations: 'all' });
 
@@ -301,22 +399,25 @@ async function importDocument(file: File): Promise<void> {
   }
 }
 
-function resetToExample(): void {
+async function resetToOriginal(): Promise<void> {
+  if (!(await confirmDiscard('Voltar ao original'))) return;
   try {
     documentStore.clear();
+    unsaved = false;
+    changedElsewhere = false;
     viewStore.clear();
     editor.close();
     render(loadFamilyData(fixtureMode ? fixtureJson : familyJson), { generations: 'all' });
     panel.setStatus({
       tone: 'session',
-      title: fixtureMode ? 'Fixture restaurada' : 'Exemplo restaurado',
+      title: fixtureMode ? 'Fixture restaurada' : 'Documento original restaurado',
       detail: documentStore.persistent
         ? 'A cópia local e as preferências de visualização foram removidas.'
-        : 'O exemplo embutido foi recarregado.',
+        : 'O documento do projeto foi recarregado.',
     });
     panel.close();
   } catch (error) {
-    panel.showError('Falha ao restaurar o exemplo', [errorMessage(error)]);
+    panel.showError('Falha ao voltar ao original', [errorMessage(error)]);
   }
 }
 
@@ -330,7 +431,7 @@ async function handleAction(action: DataAction, file?: File): Promise<void> {
     return;
   }
   if (action === 'reset') {
-    resetToExample();
+    await resetToOriginal();
     return;
   }
   if (action === 'import' && file) {
@@ -338,8 +439,30 @@ async function handleAction(action: DataAction, file?: File): Promise<void> {
   }
 }
 
+function readRawDocument(): string | null {
+  try {
+    return resolvedStorage.storage.getItem(DOCUMENT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** A cópia ilegível seria sobrescrita na próxima edição; oferece guardá-la antes. */
+async function offerDamagedCopy(raw: string): Promise<void> {
+  const choice = await panel.ask({
+    title: 'Guardar a cópia que não pôde ser aberta?',
+    details: ['Ela pode conter alterações suas e talvez seja recuperável.'],
+    choices: [
+      { value: 'download', label: 'Baixar cópia' },
+      { value: 'ignore', label: 'Agora não' },
+    ],
+  });
+  if (choice === 'download') downloadText('arvore-familiar-copia-danificada.json', raw);
+}
+
 function boot(): void {
   let storageNotice: string | null = null;
+  let damaged: string | null = null;
   let data: FamilyData;
   let rootId: string | undefined;
   let generations: GenerationsSetting = 'all';
@@ -369,12 +492,15 @@ function boot(): void {
       };
     } else {
       data = loadFamilyData(familyJson);
-      if (stored.status === 'error') storageNotice = stored.message;
+      if (stored.status === 'error') {
+        storageNotice = stored.message;
+        damaged = readRawDocument();
+      }
       initialStatus = {
         tone: 'session',
-        title: 'Documento de exemplo',
+        title: 'Documento original',
         detail: documentStore.persistent
-          ? 'Importe um JSON para salvar uma cópia local neste navegador.'
+          ? 'Ao editar ou importar um JSON, uma cópia é salva neste navegador.'
           : 'Armazenamento local indisponível; alterações valem só nesta sessão.',
       };
     }
@@ -399,8 +525,9 @@ function boot(): void {
   if (storageNotice) {
     panel.showError('Cópia local ignorada', [
       storageNotice,
-      'O exemplo embutido foi carregado. Importe um arquivo para substituí-lo.',
+      'O documento original foi carregado. A cópia será substituída na próxima edição.',
     ]);
+    if (adminMode && damaged !== null) void offerDamagedCopy(damaged);
   }
 }
 
@@ -435,7 +562,20 @@ function setupDropTarget(): void {
 
 try {
   boot();
-  setupDropTarget();
+  if (adminMode) {
+    setupDropTarget();
+    window.addEventListener('storage', (event) => {
+      if (event.key !== DOCUMENT_STORAGE_KEY && event.key !== null) return;
+      if (fixtureMode) return;
+      changedElsewhere = true;
+      panel.showError('A árvore foi alterada em outra aba', [
+        'Recarregue esta página antes de continuar editando.',
+      ]);
+    });
+    window.addEventListener('beforeunload', (event) => {
+      if (unsaved && currentBackup()?.pending) event.preventDefault();
+    });
+  }
   window.addEventListener('popstate', () => {
     if (!current) return;
     const linkedId = personFromUrl();
