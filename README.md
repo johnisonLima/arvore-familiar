@@ -40,13 +40,23 @@ O protótipo visual antigo continua em `Árvore Familiar — Zoom Infinito.html`
 - **Voltar e avançar** do navegador percorrem as pessoas abertas.
 - **Família do cônjuge:** `↑ pais` no cartão do cônjuge (modo Relacionamento) ou os botões `♥` no painel (modo Pessoa).
 
+## Privacidade
+
+O repositório guarda o documento completo; o site recebe só uma **cópia pública**, gerada em `npm run build` (`scripts/public-data-plugin.ts`):
+
+- De quem está marcado como privado e de **menores de 18 anos** ficam apenas nome, sexo e vínculos. A idade é calculada na data do build; sem o ano de nascimento ela não é conhecida, e a pessoa precisa ser marcada como privada à mão.
+- As fotos publicadas perdem os metadados (GPS, câmera, data). O editor também os remove no envio.
+- `public/img` só é publicada se alguma pessoa da cópia pública usar o arquivo.
+
+Para editar, use `npm run dev` com `?admin=1`, exporte o JSON e substitua `src/data/family.json`. **Não faça isso a partir do site publicado:** lá os dados privados já foram removidos. Por segurança, o build falha se `family.json` for uma cópia pública. Para conferir o que será publicado, use `npm run build && npm run preview`.
+
 ## Persistência e arquivos
 
 O painel `▤ Dados` fica no canto inferior esquerdo:
 
 - **Importar JSON** aceita um documento familiar puro (ou o envelope interno). O arquivo é validado antes de substituir a árvore; erros aparecem no painel. Também é possível arrastar um `.json` para a tela.
 - **Exportar JSON** baixa o documento formatado, com chaves ordenadas para gerar arquivos estáveis.
-- **Exportar sem privados** remove datas, locais, biografia, foto e apelidos de pessoas com `private: true`, mantendo `id` e `nome` para que as uniões continuem válidas.
+- **Exportar sem privados** gera a mesma cópia pública do site: remove datas, locais, biografia, foto e apelidos de pessoas privadas e menores de idade, mantendo `id` e `nome` para que as uniões continuem válidas.
 - **Restaurar exemplo** remove a cópia local e as preferências, voltando ao seed embutido.
 
 O `localStorage` guarda dois registros independentes:

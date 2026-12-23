@@ -1,3 +1,5 @@
+import { stripPhotoMetadata } from '../domain/image-metadata';
+import { isMinor } from '../domain/privacy';
 import type {
   FamilyData,
   Person,
@@ -562,8 +564,15 @@ export function createEditorPanel(options: EditorPanelOptions): EditorPanel {
         'editor__field--wide',
       ),
       renderPhotoField(target, form),
-      checkboxField('private', 'Dados privados (omitidos na exportação pública)', target?.private === true),
+      checkboxField('private', 'Dados privados (no site aparece só o nome)', target?.private === true),
     );
+    const privacyHint =
+      target && isMinor(target, new Date())
+        ? 'Menor de 18 anos: já é tratado como privado no site.'
+        : target && target.birth?.year === undefined
+          ? 'Sem o ano de nascimento não dá para saber se é criança. Se for, marque como privado.'
+          : '';
+    if (privacyHint) form.append(element('p', 'editor__hint', privacyHint));
 
     const actions = element('div', 'editor__actions');
     const submit = element('button', 'editor__primary', target ? 'Salvar pessoa' : 'Criar pessoa');
@@ -663,12 +672,18 @@ export function createEditorPanel(options: EditorPanelOptions): EditorPanel {
       const reader = new FileReader();
       reader.addEventListener('load', () => {
         if (typeof reader.result !== 'string') return;
-        hidden.value = reader.result;
+        const photo = stripPhotoMetadata(reader.result);
+        if (photo === null) {
+          status.textContent = 'Não foi possível ler esta imagem. Tente outra em JPEG, PNG ou WebP.';
+          upload.value = '';
+          return;
+        }
+        hidden.value = photo;
         const base = target?.id ?? `p-${slugifyId((form.elements.namedItem('name') as HTMLInputElement)?.value ?? '') || 'pessoa'}`;
         const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
         status.textContent = `Selecionada. Nome sugerido: ${base}.${extension}. Salve o documento para manter a foto.`;
         const download = element('a', 'editor__hint', 'Baixar cópia com nome sugerido');
-        download.href = reader.result;
+        download.href = photo;
         download.download = `${base}.${extension}`;
         wrapper.querySelector('.editor__hint + a')?.remove();
         wrapper.append(download);

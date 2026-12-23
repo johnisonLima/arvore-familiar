@@ -15,19 +15,27 @@ import { createFamilyDocumentStore } from './storage/document-store';
 import { browserLocalStorage, resolveBrowserStorage } from './storage/key-value';
 import { createViewStore } from './storage/view-store';
 import { downloadText } from './storage/download';
+import { toPublicDocument } from './domain/privacy';
 import { validateFamilyData } from './domain/validate';
 import { createEditorPanel, type EditorFocus } from './view/editor-panel';
 import {
   exportFileName,
   FamilyImportError,
   readFamilyFile,
-  redactPrivateData,
   serializeFamilyData,
 } from './storage/transfer';
 
 const appElement = document.querySelector<HTMLDivElement>('#app');
 if (!appElement) throw new Error('Elemento #app não encontrado.');
 const app: HTMLDivElement = appElement;
+
+/** O site publicado contém só a cópia pública (ver scripts/public-data-plugin.ts). */
+const PUBLIC_COPY_STATUS: DataStatus = {
+  tone: 'session',
+  title: 'Cópia pública, sem dados privados',
+  detail:
+    'Para editar a árvore completa, use o projeto local (npm run dev) ou importe o JSON completo.',
+};
 
 let fixtureMode = new URLSearchParams(window.location.search).get('familia') === 'fixture';
 // GitHub Pages não tem autorização no servidor. Este parâmetro só oculta os controles
@@ -218,15 +226,15 @@ function render(data: FamilyData, options: RenderOptions = {}): void {
 function exportDocument(redact: boolean): void {
   if (!current) return;
 
-  const data = redact ? redactPrivateData(current) : current;
-  const filename = exportFileName(data, redact ? { suffix: 'sem-privados' } : {});
-
   try {
+    const data = redact ? toPublicDocument(current) : current;
+    const isPublic = data.meta.redacted === true;
+    const filename = exportFileName(data, isPublic ? { suffix: 'sem-privados' } : {});
     downloadText(filename, serializeFamilyData(data));
     panel.setStatus({
       tone: 'local',
-      title: redact ? 'Exportado sem dados privados' : 'Documento exportado',
-      detail: filename,
+      title: isPublic ? 'Exportado sem dados privados' : 'Documento exportado',
+      detail: isPublic ? `${filename}. Não use para substituir o family.json.` : filename,
     });
   } catch (error) {
     panel.showError('Falha ao exportar', [errorMessage(error)]);
@@ -279,7 +287,8 @@ async function importDocument(file: File): Promise<void> {
       });
     }
 
-    panel.close();
+    if (data.meta.redacted) panel.setStatus(PUBLIC_COPY_STATUS);
+    else panel.close();
   } catch (error) {
     const details =
       error instanceof FamilyImportError && error.issues.length > 0
@@ -385,7 +394,7 @@ function boot(): void {
   if (linkedId && data.persons[linkedId]) rootId = linkedId;
 
   render(data, { rootId, generations, viewMode, trackView });
-  panel.setStatus(initialStatus);
+  panel.setStatus(data.meta.redacted ? PUBLIC_COPY_STATUS : initialStatus);
 
   if (storageNotice) {
     panel.showError('Cópia local ignorada', [

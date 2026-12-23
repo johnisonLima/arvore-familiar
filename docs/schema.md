@@ -106,7 +106,8 @@ interface FamilyData {
 - `birthPlace`: string livre nesta versão; cidade/UF no formato “Cidade, UF”.
 - `photo`: URL, id de asset ou data URL criada pelo upload no editor. O upload local usa data URL e pode aumentar o documento; para publicação estática, também é possível adicionar a imagem ao repositório e guardar seu caminho.
 - `aliases`: nomes alternativos (nome de casada, apelido); aparecem no cartão no espaço do local de nascimento.
-- `private`: sinaliza dados que não devem sair em exportações compartilhadas.
+- `private`: sinaliza dados que não devem sair em exportações compartilhadas nem no site. Menores de 18 anos recebem o mesmo tratamento sem precisar da marca.
+- `meta.redacted`: presente só em cópias públicas, já sem os dados privados. O build recusa um `family.json` com essa marca.
 
 ### União
 
@@ -217,7 +218,7 @@ O documento salvo no navegador não é gravado diretamente: ele vai dentro de um
 - A importação aceita o documento puro (formato exportado) ou o envelope interno.
 - A exportação grava o documento puro, com chaves ordenadas e indentação de 2 espaços.
 - O limite de importação é 5 MB por arquivo.
-- Pessoas com `private: true` podem ser exportadas com `id`, `name`, `sex` e a própria flag, sem datas, local, biografia, foto ou apelidos.
+- Pessoas com `private: true` ou menores de 18 anos podem ser exportadas com `id`, `name`, `sex` e a própria flag, sem datas, local, biografia, foto ou apelidos.
 - Se o `localStorage` estiver indisponível, um adaptador em memória mantém a sessão; nada sobrevive ao recarregamento.
 
 ## Escrita e edição (Fase 4)

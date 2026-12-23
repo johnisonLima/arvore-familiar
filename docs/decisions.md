@@ -354,3 +354,20 @@ Data: 2026-12-22
 - O link copiado nunca leva `admin=1`. Ele não é controle de acesso.
 - Os ids passam a fazer parte de endereços compartilhados: renomeá-los quebra links.
 - A câmera posiciona o cartão ao lado do painel ou, sem espaço, abaixo dele.
+
+## ADR-024 — O site publica uma cópia sem dados privados
+
+Data: 2026-12-22
+
+**Decisão:** um plugin do Vite troca `family.json` por uma cópia pública durante o build. Pessoas privadas e menores de 18 anos ficam só com id, nome, sexo e vínculos. A regra vive em `src/domain/privacy.ts` e é a mesma da exportação sem privados.
+
+**Motivo:** o GitHub Pages é público mesmo com o repositório privado, e tudo que entra no pacote pode ser baixado. Esconder na interface não protege.
+
+**Consequências:**
+
+- Com data de nascimento parcial, vale a hipótese mais tardia para os 18 anos. Quem faz 18 só aparece por completo no build seguinte.
+- Sem ano de nascimento a idade é desconhecida; o editor avisa e o build informa quantas pessoas estão nessa situação.
+- Uniões com um parceiro protegido perdem datas, local e nota. A situação permanece, porque define a união exibida.
+- Metadados de fotos são removidos sem recompressão; só a orientação é mantida, quando necessária. Foto ilegível interrompe o build.
+- Cópias públicas levam `meta.redacted`, e o build as recusa como fonte, para evitar a perda dos dados originais.
+- O histórico do Git ainda contém as fotos com metadados. Antes de tornar o repositório público, é preciso reescrevê-lo.

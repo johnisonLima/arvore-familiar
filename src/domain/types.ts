@@ -50,6 +50,8 @@ export interface FamilyMeta {
   rootPersonId: PersonId;
   locale?: string;
   updatedAt?: string;
+  /** Cópia pública, sem dados privados: não serve para substituir o original. */
+  redacted?: boolean;
 }
 
 export interface FamilyData {

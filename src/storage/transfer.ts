@@ -1,4 +1,4 @@
-import type { FamilyData, Person } from '../domain/types';
+import type { FamilyData } from '../domain/types';
 import { loadFamilyData } from '../data/load';
 import { validateFamilyData, type ValidationIssue } from '../domain/validate';
 import { DOCUMENT_FORMAT } from './document-store';
@@ -10,6 +10,8 @@ import { DOCUMENT_FORMAT } from './document-store';
  * ferramentas. A importação também aceita o envelope interno para facilitar
  * backup/restauração manual.
  */
+
+export { hasPrivatePeople, redactPrivateData } from '../domain/privacy';
 
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
@@ -51,40 +53,6 @@ export function normalizeFamilyData(data: FamilyData): FamilyData {
 
 export function serializeFamilyData(data: FamilyData, pretty = true): string {
   return `${JSON.stringify(normalizeFamilyData(data), null, pretty ? 2 : 0)}\n`;
-}
-
-/**
- * Remove detalhes pessoais de quem tem `private: true`, mantendo id e nome para
- * que as referências das uniões continuem válidas. O resultado passa na
- * validação e pode ser compartilhado.
- */
-export function redactPrivateData(data: FamilyData): FamilyData {
-  const persons: Record<string, Person> = {};
-
-  for (const [id, person] of Object.entries(data.persons)) {
-    if (!person.private) {
-      persons[id] = { ...person };
-      continue;
-    }
-
-    persons[id] = {
-      id: person.id,
-      name: person.name,
-      ...(person.sex ? { sex: person.sex } : {}),
-      private: true,
-    };
-  }
-
-  return {
-    schemaVersion: data.schemaVersion,
-    meta: { ...data.meta },
-    persons,
-    unions: { ...data.unions },
-  };
-}
-
-export function hasPrivatePeople(data: FamilyData): boolean {
-  return Object.values(data.persons).some((person) => person.private === true);
 }
 
 /** Aceita o documento puro ou o envelope interno usado pelo localStorage. */
