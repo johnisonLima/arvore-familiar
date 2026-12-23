@@ -1,13 +1,17 @@
-import { parentsOf, type FamilyGraph } from '../domain/graph';
+import { getParentUnions, parentsOf, type FamilyGraph } from '../domain/graph';
 import type { PersonId, Union } from '../domain/types';
 import {
   buildTreeLayout,
   type LayoutEdge,
+  type LayoutCard,
   type LayoutNode,
+  type LayoutPartner,
+  type LayoutSwitcher,
   type LayoutUnion,
   type TreeLayout,
+  type TreeViewMode,
 } from '../layout/tree';
-import { childCountLabel, firstName, initials, lifespan, unionMeta } from './format';
+import { childCountLabel, firstName, initials, lifespan, unionMeta, unionStatusLabel } from './format';
 import {
   edgeInRect,
   nodeInRect,
@@ -33,16 +37,19 @@ const WHEEL_SETTLE_MS = 180;
 const PERF_ENABLED = new URLSearchParams(window.location.search).has('debug');
 
 export type GenerationsSetting = number | 'all';
+export type { TreeViewMode };
 
 export interface TreeViewState {
   rootId: PersonId;
   generations: GenerationsSetting;
+  viewMode: TreeViewMode;
 }
 
 export interface TreeViewOptions {
   rootId?: PersonId;
   generations?: GenerationsSetting;
-  /** Chamado quando o usuário reenraíza ou muda o limite de gerações. */
+  viewMode?: TreeViewMode;
+  /** Chamado quando o usuário reenraíza, muda as gerações ou o modo de visualização. */
   onStateChange?: (state: TreeViewState) => void;
   /** Abre/fecha o editor pelo botão do HUD, recebendo a raiz atual. */
   onToggleEditor?: (rootId: PersonId) => void;
@@ -104,6 +111,10 @@ const edgePath = (edge: LayoutEdge): string => {
   const distance = Math.max(1, edge.toY - edge.fromY);
   const firstControl = edge.fromY + Math.max(20, distance * 0.44);
   const secondControl = edge.toY - Math.max(16, distance * 0.32);
+  if (edge.trunkY !== undefined) {
+    const bend = (edge.trunkY + edge.toY) / 2;
+    return `M ${edge.fromX} ${edge.fromY} L ${edge.fromX} ${edge.trunkY} C ${edge.fromX} ${bend}, ${edge.toX} ${bend}, ${edge.toX} ${edge.toY}`;
+  }
   return `M ${edge.fromX} ${edge.fromY} C ${edge.fromX} ${firstControl}, ${edge.toX} ${secondControl}, ${edge.toX} ${edge.toY}`;
 };
 
@@ -185,6 +196,7 @@ export function createTreeView(
     option.value = value;
     viewModeSelect.append(option);
   }
+  viewModeSelect.value = options.viewMode ?? 'person';
   viewModeLabel.append(viewModeSelect);
   const primaryControls = element('div', 'hud__primary-actions');
   primaryControls.append(viewModeLabel);
@@ -242,17 +254,24 @@ export function createTreeView(
   let settleTimer = 0;
   let cullTimer = 0;
   let cameraFrame = 0;
-  let navFocusId: PersonId | null = rootId;
+  /** Chave do cartão na ordem de tabulação (o id, para pessoas da linhagem). */
+  let navFocusId: string | null = rootId;
   let cameraMoving = false;
-  let relationshipView = false;
+  let viewMode: TreeViewMode = options.viewMode ?? 'person';
   const collapsedUnions = new Set<string>();
+  /** Escolhas feitas na etiqueta ⇄; valem só até recarregar a página. */
+  const activeUnions = new Map<PersonId, string>();
+  let relationMenu: HTMLElement | null = null;
   layout = buildLayout();
+  host.classList.toggle('is-relationship-view', viewMode === 'relationship');
 
   const pointers = new Map<number, PointerPosition>();
   let dragDistance = 0;
 
   function buildLayout(): TreeLayout {
     return buildTreeLayout(graph, rootId, {
+      viewMode,
+      activeUnions,
       maxGenerations: generations === 'all' ? undefined : generations,
       collapsedUnions,
     });
@@ -341,7 +360,7 @@ export function createTreeView(
     cameraMoving = true;
     setMoving(true);
     // Em árvores grandes, mantém renderizados os cartões do destino durante o voo.
-    if (layout.nodes.length > CULL_THRESHOLD) renderWorld();
+    if (layout.cards.length > CULL_THRESHOLD) renderWorld();
     requestFrame();
   }
 
@@ -443,7 +462,7 @@ export function createTreeView(
     hideHint();
     rootId = personId;
     navFocusId = personId;
-    options.onStateChange?.({ rootId, generations });
+    notifyState();
 
     swapTo(() => {
       layout = buildLayout();
@@ -466,9 +485,9 @@ export function createTreeView(
     hideHint();
     generations = value;
     generationsSelect.value = String(value);
-    options.onStateChange?.({ rootId, generations });
+    notifyState();
     layout = buildLayout();
-    if (navFocusId && !layout.byId.has(navFocusId)) navFocusId = rootId;
+    if (navFocusId && !cardOf(navFocusId)) navFocusId = rootId;
     renderWorld();
     updateHud();
     focusRoot(false);
@@ -476,10 +495,33 @@ export function createTreeView(
     announceRoot();
   }
 
+  function setViewMode(value: TreeViewMode): void {
+    if (value === viewMode) return;
+    hideHint();
+    viewMode = value;
+    viewModeSelect.value = value;
+    host.classList.toggle('is-relationship-view', viewMode === 'relationship');
+    notifyState();
+    layout = buildLayout();
+    if (navFocusId && !cardOf(navFocusId)) navFocusId = rootId;
+    renderWorld();
+    updateHud();
+    focusRoot(false);
+    announceRoot();
+  }
+
+  function notifyState(): void {
+    options.onStateChange?.({ rootId, generations, viewMode });
+  }
+
+  function cardOf(key: string): LayoutCard | undefined {
+    return layout.cards.find((card) => card.key === key);
+  }
+
   function announceRoot(): void {
     const root = graph.persons.get(rootId);
     if (!root) return;
-    const people = layout.nodes.length === 1 ? '1 pessoa' : `${layout.nodes.length} pessoas`;
+    const people = layout.peopleCount === 1 ? '1 pessoa' : `${layout.peopleCount} pessoas`;
     const unions = layout.unionCount === 1 ? '1 união' : `${layout.unionCount} uniões`;
     announce(`Raiz: ${root.name}. ${people}, ${unions}.`);
   }
@@ -506,14 +548,13 @@ export function createTreeView(
       if (fallback) rootId = fallback;
     }
 
-    if (!navFocusId || !graph.persons.has(navFocusId)) navFocusId = rootId;
-
     layout = buildLayout();
+    if (!navFocusId || !cardOf(navFocusId)) navFocusId = rootId;
     renderWorld();
     updateHud();
     applyCamera();
     scheduleCull();
-    options.onStateChange?.({ rootId, generations });
+    notifyState();
     if (rootId !== previousRoot) announceRoot();
   }
 
@@ -534,7 +575,7 @@ export function createTreeView(
       hiddenCount > 0
         ? ` · ${hiddenCount} não ${hiddenCount === 1 ? 'exibido' : 'exibidos'}`
         : '';
-    const peopleLabel = layout.nodes.length === 1 ? '1 pessoa' : `${layout.nodes.length} pessoas`;
+    const peopleLabel = layout.peopleCount === 1 ? '1 pessoa' : `${layout.peopleCount} pessoas`;
     const unionsLabel = layout.unionCount === 1 ? '1 união' : `${layout.unionCount} uniões`;
     const generationsLabelText =
       layout.generations === 1 ? '1 geração' : `${layout.generations} gerações`;
@@ -549,15 +590,22 @@ export function createTreeView(
         const button = element('button', 'hud__button', `↑ ${firstName(parent.name)}`);
         button.type = 'button';
         button.title = `Reenraizar em ${parent.name}`;
-        button.addEventListener('click', () => reRoot(parent.id));
+        button.addEventListener('click', () => {
+          // Subir a partir de um filho mostra a união em que ele nasceu.
+          const [birthUnion] = getParentUnions(graph, rootId);
+          if (birthUnion) activeUnions.set(parent.id, birthUnion.id);
+          reRoot(parent.id);
+        });
         parentsWrap.append(button);
       }
     }
   }
 
   function renderWorld(): void {
+    // A etiqueta que abriu o menu está prestes a ser recriada.
+    if (relationMenu && !relationMenu.contains(document.activeElement)) closeRelationMenu();
     const started = PERF_ENABLED ? performance.now() : 0;
-    const shouldCull = layout.nodes.length > CULL_THRESHOLD;
+    const shouldCull = layout.cards.length > CULL_THRESHOLD;
     const rect = shouldCull ? currentRenderRect() : null;
     const nodes = rect ? layout.nodes.filter((node) => nodeInRect(node, rect)) : layout.nodes;
     const edges = rect ? layout.edges.filter((edge) => edgeInRect(edge, rect)) : layout.edges;
@@ -566,11 +614,13 @@ export function createTreeView(
     const previousFocus =
       active instanceof HTMLElement && world.contains(active)
         ? {
-            personId: active.closest<HTMLElement>('[data-person-id]')?.dataset.personId ?? null,
+            cardKey: active.closest<HTMLElement>('[data-card-key]')?.dataset.cardKey ?? null,
             unionId: active.closest<HTMLElement>('[data-union-id]')?.dataset.unionId ?? null,
+            relationsOf:
+              active.closest<HTMLElement>('[data-relations-of]')?.dataset.relationsOf ?? null,
           }
         : null;
-    const focusedPersonId = previousFocus?.personId ?? null;
+    const focusedCardKey = previousFocus?.cardKey ?? null;
     const focusedUnionId = previousFocus?.unionId ?? null;
 
     const child = document.createDocumentFragment();
@@ -588,6 +638,10 @@ export function createTreeView(
 
     for (const node of nodes) {
       for (const union of node.unions) {
+        if (union.link) {
+          appendPath(svg, union.link, union.hue, union.dashed);
+          continue;
+        }
         appendPath(
           svg,
           `M ${union.barX + union.barWidth / 2} ${union.barY} L ${union.barX + union.barWidth / 2} ${
@@ -605,16 +659,19 @@ export function createTreeView(
 
     const cards = document.createDocumentFragment();
     for (const node of nodes) {
-      if (node.personId === navFocusId) cards.append(renderCard(node, true));
-      else cards.append(renderCard(node, false));
+      cards.append(renderCard(node));
       for (const union of node.unions) {
         cards.append(renderUnionBar(union));
+        for (const partner of union.partners) {
+          cards.append(renderCard(node, { partner, union }));
+        }
       }
+      if (node.switcher) cards.append(renderSwitcher(node, node.switcher));
     }
     world.append(child, cards);
 
-    if (focusedPersonId && focusedPersonId !== navFocusId) navFocusId = focusedPersonId;
-    if (navFocusId && !nodes.some((node) => node.personId === navFocusId)) {
+    if (focusedCardKey && focusedCardKey !== navFocusId) navFocusId = focusedCardKey;
+    if (navFocusId && !cardElement(navFocusId)) {
       const fallback = nodes.find((node) => node.personId === rootId) ?? nodes[0];
       navFocusId = fallback?.personId ?? null;
     }
@@ -622,23 +679,26 @@ export function createTreeView(
 
     // Nunca deixa o foco cair no <body> quando o elemento focado foi removido.
     if (previousFocus) {
-      const restored = focusedPersonId
-        ? focusPersonCard(focusedPersonId, true)
+      const restored = focusedCardKey
+        ? focusPersonCard(focusedCardKey, true)
         : focusedUnionId
           ? focusUnionBar(focusedUnionId)
-          : false;
+          : previousFocus.relationsOf
+            ? focusSwitcher(previousFocus.relationsOf)
+            : false;
       if (!restored) {
         if (navFocusId) focusPersonCard(navFocusId, true);
         else stage.focus({ preventScroll: true });
       }
     }
 
-    world.dataset.visibleCards = String(nodes.length);
-    world.dataset.totalCards = String(layout.nodes.length);
+    const visibleCards = world.querySelectorAll('[data-card-key]').length;
+    world.dataset.visibleCards = String(visibleCards);
+    world.dataset.totalCards = String(layout.cards.length);
 
     if (PERF_ENABLED && perf) {
       const elapsed = performance.now() - started;
-      perf.textContent = `render ${elapsed.toFixed(1)} ms · ${nodes.length}/${layout.nodes.length} cartões · zoom ${cam.z.toFixed(2)}`;
+      perf.textContent = `render ${elapsed.toFixed(1)} ms · ${visibleCards}/${layout.cards.length} cartões · zoom ${cam.z.toFixed(2)}`;
     }
   }
 
@@ -679,10 +739,12 @@ export function createTreeView(
     });
   }
 
-  function focusPersonCard(personId: PersonId, move: boolean): boolean {
-    const card = world.querySelector<HTMLElement>(
-      `[data-person-id="${CSS.escape(personId)}"]`,
-    );
+  function cardElement(key: string): HTMLElement | null {
+    return world.querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"]`);
+  }
+
+  function focusPersonCard(key: string, move: boolean): boolean {
+    const card = cardElement(key);
     if (!card) return false;
     if (move) card.focus({ preventScroll: true });
     return true;
@@ -706,9 +768,14 @@ export function createTreeView(
     svg.append(elementPath);
   }
 
-  function renderCard(node: LayoutNode, roving: boolean): HTMLElement {
-    const person = personOf(node.personId);
-    const isRoot = node.depth === 0;
+  /** Cartão da pessoa do nó ou, no modo Relacionamento, de um cônjuge dela. */
+  function renderCard(
+    node: LayoutNode,
+    spouse?: { partner: LayoutPartner; union: LayoutUnion },
+  ): HTMLElement {
+    const person = personOf(spouse?.partner.personId ?? node.personId);
+    const key = spouse?.partner.key ?? node.personId;
+    const isRoot = !spouse && node.depth === 0;
     const years = lifespan(person);
     const aliases = person.aliases?.join(', ');
     const details = [person.name, years, aliases, person.bio]
@@ -716,13 +783,14 @@ export function createTreeView(
       .join(' · ');
 
     const card = element('article', 'person-card');
-    card.style.left = `${node.cardX}px`;
-    card.style.top = `${node.cardY}px`;
-    card.style.width = `${node.cardWidth}px`;
-    card.style.height = `${node.cardHeight}px`;
+    card.style.left = `${spouse?.partner.cardX ?? node.cardX}px`;
+    card.style.top = `${spouse?.partner.cardY ?? node.cardY}px`;
+    card.style.width = `${spouse?.partner.cardWidth ?? node.cardWidth}px`;
+    card.style.height = `${spouse?.partner.cardHeight ?? node.cardHeight}px`;
     card.style.setProperty('--hue', String(node.hue));
     card.dataset.personId = person.id;
-    card.tabIndex = roving ? 0 : -1;
+    card.dataset.cardKey = key;
+    card.tabIndex = key === navFocusId ? 0 : -1;
     card.title = details;
 
     const avatar = element('div', 'person-card__avatar', initials(person.name));
@@ -738,10 +806,20 @@ export function createTreeView(
     body.append(element('h2', 'person-card__name', person.name));
 
     if (years) body.append(element('p', 'person-card__dates', years));
-    if (aliases) body.append(element('p', 'person-card__place', aliases));
-    if (person.bio) body.append(element('p', 'person-card__bio', person.bio));
+    if (aliases && !spouse) body.append(element('p', 'person-card__place', aliases));
+    const relation = spouse ? unionMeta(unionOf(spouse.union.unionId)) : '';
+    if (relation) body.append(element('p', 'person-card__relation', relation));
+    if (person.bio && !spouse) body.append(element('p', 'person-card__bio', person.bio));
 
     card.append(avatar, body);
+
+    if (spouse) {
+      card.classList.add('person-card--spouse');
+      if (spouse.partner.reference) {
+        card.classList.add('is-reference');
+        card.title = `${details} · já aparece em outro ponto da árvore`;
+      }
+    }
 
     if (isRoot) {
       card.classList.add('is-root');
@@ -762,12 +840,14 @@ export function createTreeView(
       card.setAttribute('role', 'button');
       card.setAttribute(
         'aria-label',
-        `Reenraizar a árvore em ${person.name}${years ? `, ${years}` : ''}`,
+        `Reenraizar a árvore em ${person.name}${years ? `, ${years}` : ''}${
+          spouse ? `, cônjuge de ${personOf(node.personId).name}` : ''
+        }${relation ? `, ${relation}` : ''}`,
       );
     }
 
     card.addEventListener('focus', () => {
-      navFocusId = person.id;
+      navFocusId = key;
       updateRovingTabindex();
     });
 
@@ -784,9 +864,9 @@ export function createTreeView(
         event.stopPropagation();
         navFocusId = rootId;
         if (!focusPersonCard(rootId, true)) {
-          const first = world.querySelector<HTMLElement>('[data-person-id]');
-          if (first?.dataset.personId) {
-            navFocusId = first.dataset.personId;
+          const first = world.querySelector<HTMLElement>('[data-card-key]');
+          if (first?.dataset.cardKey) {
+            navFocusId = first.dataset.cardKey;
             focusPersonCard(navFocusId, true);
           }
         }
@@ -816,20 +896,22 @@ export function createTreeView(
 
   function updateRovingTabindex(): void {
     if (!navFocusId) return;
-    const cards = world.querySelectorAll<HTMLElement>('[data-person-id]');
+    const cards = world.querySelectorAll<HTMLElement>('[data-card-key]');
     for (const card of cards) {
-      card.tabIndex = card.dataset.personId === navFocusId ? 0 : -1;
+      card.tabIndex = card.dataset.cardKey === navFocusId ? 0 : -1;
     }
   }
 
   function moveFocus(direction: NavigationDirection): void {
     if (!navFocusId) return;
     const rendered = new Set(
-      [...world.querySelectorAll<HTMLElement>('[data-person-id]')].map(
-        (card) => card.dataset.personId ?? '',
+      [...world.querySelectorAll<HTMLElement>('[data-card-key]')].map(
+        (card) => card.dataset.cardKey ?? '',
       ),
     );
-    const candidates = layout.nodes.filter((node) => rendered.has(node.personId));
+    const candidates = layout.cards
+      .filter((card) => rendered.has(card.key))
+      .map((card) => ({ ...card, personId: card.key }));
     const next = findDirectionalNode(candidates, navFocusId, direction);
     if (!next) return;
     navFocusId = next;
@@ -839,8 +921,8 @@ export function createTreeView(
   }
 
   /** Move a câmera o mínimo necessário para o cartão não ficar sob as bordas. */
-  function ensureCardVisible(personId: PersonId): void {
-    const node = layout.byId.get(personId);
+  function ensureCardVisible(key: string): void {
+    const node = cardOf(key);
     if (!node) return;
     const margin = 72;
     const left = node.cardX * cam.z + cam.x;
@@ -866,7 +948,9 @@ export function createTreeView(
   function renderUnionBar(union: LayoutUnion): HTMLElement {
     const unionData = unionOf(union.unionId);
     const bar = element('div', 'union-bar');
-    bar.classList.toggle('is-relationship-view', relationshipView);
+    // Entre os dois cartões só cabe o ♥; nomes e situação ficam nos cartões.
+    const pill = viewMode === 'relationship';
+    bar.classList.toggle('union-bar--pill', pill);
     bar.style.left = `${union.barX}px`;
     bar.style.top = `${union.barY}px`;
     bar.style.width = `${union.barWidth}px`;
@@ -901,7 +985,7 @@ export function createTreeView(
         event.preventDefault();
         options.onEditUnion?.(union.unionId);
       });
-    } else if (union.childIds.length > 0 && (union.expanded || collapsedUnions.has(union.unionId))) {
+    } else if (!union.repeated && union.childIds.length > 0 && (union.expanded || collapsedUnions.has(union.unionId))) {
       bar.dataset.toggleUnion = union.unionId;
       bar.tabIndex = 0;
       bar.setAttribute('role', 'button');
@@ -928,7 +1012,7 @@ export function createTreeView(
 
     const aside = element('span', 'union-bar__aside');
     const details = unionMeta(unionData);
-    if (details) aside.append(element('span', 'union-bar__meta', details));
+    if (details && !pill) aside.append(element('span', 'union-bar__meta', details));
     if (union.childIds.length > 0) {
       const count = element('span', 'union-bar__count', String(union.childIds.length));
       count.title = childCountLabel(union.childIds.length);
@@ -946,13 +1030,180 @@ export function createTreeView(
       union.hiddenChildCount > 0 && union.expanded
         ? `${union.hiddenChildCount} não exibidos`
         : '',
+      union.repeated ? 'filhos exibidos no outro ramo' : '',
       collapsedUnions.has(union.unionId) ? 'Toque para expandir os filhos' : '',
     ]
       .filter(Boolean)
       .join(' · ');
 
-    bar.append(heart, names, aside);
+    if (pill) bar.append(heart, aside);
+    else bar.append(heart, names, aside);
     return bar;
+  }
+
+  /** Descreve uma união não exibida: "Nome · situação · 1 filho". */
+  function describeUnion(
+    personId: PersonId,
+    unionId: string,
+  ): { name: string; details: string; status: string; children: string } {
+    const union = unionOf(unionId);
+    const partners = union.partners.filter((partnerId) => partnerId !== personId);
+    const children = union.children.length > 0 ? childCountLabel(union.children.length) : '';
+    return {
+      name:
+        partners.map((partnerId) => personOf(partnerId).name).join(' & ') ||
+        'Outro genitor não informado',
+      details: [unionMeta(union), children].filter(Boolean).join(' · '),
+      status: unionStatusLabel(union.status),
+      children,
+    };
+  }
+
+  /** Etiqueta ⇄: troca direto quando há só outra união; senão abre a lista. */
+  function renderSwitcher(node: LayoutNode, switcher: LayoutSwitcher): HTMLElement {
+    const tag = element('div', 'relation-switcher');
+    tag.style.left = `${switcher.x}px`;
+    tag.style.top = `${switcher.y}px`;
+    tag.style.width = `${switcher.width}px`;
+    tag.style.height = `${switcher.height}px`;
+    tag.style.setProperty('--hue', String(node.hue));
+    tag.dataset.relationsOf = node.personId;
+    tag.tabIndex = 0;
+    tag.setAttribute('role', 'button');
+
+    const icon = element('span', 'relation-switcher__icon', '⇄');
+    icon.setAttribute('aria-hidden', 'true');
+    tag.append(icon);
+
+    const person = personOf(node.personId).name;
+    const [only, ...others] = switcher.unionIds;
+    if (only !== undefined && others.length === 0) {
+      const { name: label, details, status, children } = describeUnion(node.personId, only);
+      tag.append(element('span', 'relation-switcher__name', label));
+      // Se faltar espaço, a situação é cortada antes do número de filhos.
+      if (status) tag.append(element('span', 'relation-switcher__details', status));
+      if (children) tag.append(element('span', 'relation-switcher__children', children));
+      tag.title = `Mostrar ${[label, details].filter(Boolean).join(' · ')}`;
+      tag.setAttribute(
+        'aria-label',
+        `Mostrar outro relacionamento de ${person}: ${[label, details].filter(Boolean).join(', ')}`,
+      );
+    } else {
+      const label = `+${switcher.unionIds.length} relacionamentos`;
+      tag.append(element('span', 'relation-switcher__name', label));
+      tag.title = `Ver outros relacionamentos de ${person}`;
+      tag.setAttribute('aria-label', `${label} de ${person}`);
+      tag.setAttribute('aria-haspopup', 'true');
+      tag.setAttribute('aria-expanded', 'false');
+    }
+
+    tag.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      useSwitcher(node.personId, true);
+    });
+    return tag;
+  }
+
+  function switcherElement(personId: PersonId): HTMLElement | null {
+    return world.querySelector<HTMLElement>(`[data-relations-of="${CSS.escape(personId)}"]`);
+  }
+
+  function focusSwitcher(personId: PersonId): boolean {
+    const tag = switcherElement(personId);
+    tag?.focus({ preventScroll: true });
+    return tag !== null;
+  }
+
+  function useSwitcher(personId: PersonId, keyboard: boolean): void {
+    const unionIds = layout.byId.get(personId)?.switcher?.unionIds ?? [];
+    const [only] = unionIds;
+    if (only !== undefined && unionIds.length === 1) showUnion(personId, only, keyboard);
+    else if (unionIds.length > 1) openRelationMenu(personId, unionIds);
+  }
+
+  function showUnion(personId: PersonId, unionId: string, keyboard: boolean): void {
+    const before = layout.byId.get(personId);
+    activeUnions.set(personId, unionId);
+    layout = buildLayout();
+    const after = layout.byId.get(personId);
+
+    // A pessoa clicada não sai do lugar na tela; só o entorno se rearranja.
+    flight = null;
+    targetZoom = cam.z;
+    hasInteracted = true;
+    if (before && after) {
+      cam.x += (before.cardX - after.cardX) * cam.z;
+      cam.y += (before.cardY - after.cardY) * cam.z;
+    }
+    if (navFocusId && !cardOf(navFocusId)) navFocusId = personId;
+    applyCamera();
+    renderWorld();
+    updateHud();
+    scheduleCull();
+    if (keyboard) focusSwitcher(personId);
+    announce(`${personOf(personId).name}: mostrando ${describeUnion(personId, unionId).name}.`);
+  }
+
+  /** A lista fica fora do mundo transformado para ser legível em qualquer zoom. */
+  function openRelationMenu(personId: PersonId, unionIds: readonly string[]): void {
+    closeRelationMenu();
+    const trigger = switcherElement(personId);
+    if (!trigger) return;
+    trigger.setAttribute('aria-expanded', 'true');
+
+    const menu = element('div', 'relation-menu');
+    menu.setAttribute('role', 'group');
+    menu.setAttribute('aria-label', `Outros relacionamentos de ${personOf(personId).name}`);
+    for (const unionId of unionIds) {
+      const { name: label, details } = describeUnion(personId, unionId);
+      const button = element('button', 'relation-menu__item');
+      button.type = 'button';
+      button.dataset.showUnion = unionId;
+      button.append(element('span', 'relation-menu__name', label));
+      if (details) button.append(element('span', 'relation-menu__details', details));
+      button.addEventListener('click', () => {
+        closeRelationMenu();
+        showUnion(personId, unionId, true);
+      });
+      menu.append(button);
+    }
+    menu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeRelationMenu();
+      focusSwitcher(personId);
+    });
+    menu.addEventListener('focusout', (event) => {
+      if (event.relatedTarget instanceof Node && !menu.contains(event.relatedTarget)) {
+        closeRelationMenu();
+      }
+    });
+
+    host.append(menu);
+    relationMenu = menu;
+    const box = trigger.getBoundingClientRect();
+    const left = clamp(box.left, 12, Math.max(12, window.innerWidth - menu.offsetWidth - 12));
+    const below = box.bottom + 6;
+    const top =
+      below + menu.offsetHeight > window.innerHeight - 12
+        ? Math.max(12, box.top - menu.offsetHeight - 6)
+        : below;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    menu.querySelector('button')?.focus({ preventScroll: true });
+  }
+
+  function closeRelationMenu(): void {
+    const menu = relationMenu;
+    if (!menu) return;
+    // Zera antes de remover: a remoção dispara `focusout`.
+    relationMenu = null;
+    menu.remove();
+    world
+      .querySelector('[data-relations-of][aria-expanded="true"]')
+      ?.setAttribute('aria-expanded', 'false');
   }
 
   function toggleUnionChildren(unionId: string): void {
@@ -962,7 +1213,7 @@ export function createTreeView(
     renderWorld();
     updateHud();
     scheduleCull();
-    options.onStateChange?.({ rootId, generations });
+    notifyState();
   }
 
   function pinch(): { distance: number; x: number; y: number } | null {
@@ -977,6 +1228,7 @@ export function createTreeView(
   }
 
   function onPointerDown(event: PointerEvent): void {
+    closeRelationMenu();
     stage.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     dragDistance = 0;
@@ -1032,6 +1284,11 @@ export function createTreeView(
     if (event.type !== 'pointerup' || dragDistance >= 8) return;
 
     const target = document.elementFromPoint(event.clientX, event.clientY);
+    const switcherTarget = target?.closest<HTMLElement>('[data-relations-of]');
+    if (switcherTarget?.dataset.relationsOf) {
+      useSwitcher(switcherTarget.dataset.relationsOf, false);
+      return;
+    }
     const editUnionTarget = target?.closest<HTMLElement>('[data-edit-union]');
     const editPersonTarget = target?.closest<HTMLElement>('[data-person-id]');
     if (editing) {
@@ -1056,6 +1313,7 @@ export function createTreeView(
 
   function onWheel(event: WheelEvent): void {
     event.preventDefault();
+    closeRelationMenu();
     hideHint();
     hasInteracted = true;
     flight = null;
@@ -1086,9 +1344,9 @@ export function createTreeView(
     if (!navFocusId) return;
 
     if (!focusPersonCard(navFocusId, true)) {
-      const first = world.querySelector<HTMLElement>('[data-person-id]');
-      if (!first?.dataset.personId) return;
-      navFocusId = first.dataset.personId;
+      const first = world.querySelector<HTMLElement>('[data-card-key]');
+      if (!first?.dataset.cardKey) return;
+      navFocusId = first.dataset.cardKey;
       focusPersonCard(navFocusId, true);
     }
     if (direction) moveFocus(direction);
@@ -1120,6 +1378,7 @@ export function createTreeView(
   }
 
   function onResize(): void {
+    closeRelationMenu();
     if (hasInteracted) {
       cam.z = clamp(cam.z, MIN_ZOOM, MAX_ZOOM);
       targetZoom = cam.z;
@@ -1141,9 +1400,7 @@ export function createTreeView(
   const syncHudMenu = (): void => { moreMenu.open = !mobileHudQuery.matches; };
   mobileHudQuery.addEventListener('change', syncHudMenu);
   viewModeSelect.addEventListener('change', () => {
-    relationshipView = viewModeSelect.value === 'relationship';
-    host.classList.toggle('is-relationship-view', relationshipView);
-    renderWorld();
+    setViewMode(viewModeSelect.value === 'relationship' ? 'relationship' : 'person');
   });
   generationsSelect.addEventListener('change', () => {
     const raw = generationsSelect.value;
@@ -1190,7 +1447,7 @@ export function createTreeView(
     setGenerations,
     setEditing,
     updateGraph,
-    getState: () => ({ rootId, generations }),
+    getState: () => ({ rootId, generations, viewMode }),
     focusEditButton: () => editButton.focus({ preventScroll: true }),
     home,
     fit: () => fit(true),
@@ -1218,6 +1475,7 @@ export function createTreeView(
         'is-editing',
         'is-editor-open',
         'is-moving',
+        'is-relationship-view',
       );
     },
   };

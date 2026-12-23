@@ -55,6 +55,16 @@ describe('createViewStore', () => {
     expect(loaded.preferences.generations).toBe('all');
   });
 
+  it('guarda o modo de visualização e aceita preferências antigas sem ele', () => {
+    const storage = new MemoryKeyValueStorage();
+    const store = createViewStore(storage, true);
+    store.save({ rootId: null, generations: 'all', viewMode: 'relationship' });
+    expect(store.load()).toMatchObject({ preferences: { viewMode: 'relationship' } });
+
+    writeEnvelope(storage, { rootId: null, generations: 'all' });
+    expect(store.load()).toMatchObject({ preferences: { viewMode: 'person' } });
+  });
+
   it('rejeita preferências inválidas ao salvar', () => {
     const store = createViewStore(new MemoryKeyValueStorage(), true);
     expect(store.save({ rootId: '', generations: 3 })).toBe(false);

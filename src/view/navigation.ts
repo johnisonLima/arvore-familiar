@@ -3,12 +3,18 @@ import type { PersonId } from '../domain/types';
 
 export type NavigationDirection = 'left' | 'right' | 'up' | 'down';
 
+/** `personId` identifica o cartão; cônjuges usam a chave do próprio cartão. */
+export type NavigableCard = Pick<
+  LayoutNode,
+  'personId' | 'cardX' | 'cardY' | 'cardWidth' | 'cardHeight'
+>;
+
 interface Point {
   x: number;
   y: number;
 }
 
-const center = (node: LayoutNode): Point => ({
+const center = (node: NavigableCard): Point => ({
   x: node.cardX + node.cardWidth / 2,
   y: node.cardY + node.cardHeight / 2,
 });
@@ -21,7 +27,7 @@ const center = (node: LayoutNode): Point => ({
  * distante e ligeiramente acima.
  */
 export function findDirectionalNode(
-  nodes: readonly LayoutNode[],
+  nodes: readonly NavigableCard[],
   currentId: PersonId,
   direction: NavigationDirection,
 ): PersonId | null {

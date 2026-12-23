@@ -1,5 +1,14 @@
 import { getUnionsOfPerson, type FamilyGraph } from '../domain/graph';
 import type { PersonId, Union, UnionId } from '../domain/types';
+import {
+  measureCouples,
+  pickActiveUnion,
+  PILL_WIDTH,
+  placeCouple,
+  SPOUSE_HEIGHT,
+  SPOUSE_WIDTH,
+  SWITCHER_HEIGHT,
+} from './couple';
 
 /**
  * Layout plano de descendência.
@@ -16,7 +25,13 @@ import type { PersonId, Union, UnionId } from '../domain/types';
 const HUE_PALETTE = [34, 342, 205, 153, 262, 18, 300, 110] as const;
 const ROOT_HUE = 34;
 
+/** `person`: cônjuge na barra de união. `relationship`: cônjuge com cartão próprio. */
+export type TreeViewMode = 'person' | 'relationship';
+
 export interface TreeLayoutOptions {
+  viewMode?: TreeViewMode;
+  /** Modo Relacionamento: união exibida por pessoa, quando não é a padrão. */
+  activeUnions?: ReadonlyMap<PersonId, UnionId>;
   /** Gerações incluindo a raiz. `undefined` mostra todas. */
   maxGenerations?: number;
   cardWidth?: number;
@@ -27,6 +42,29 @@ export interface TreeLayoutOptions {
   barHeight?: number;
   /** Uniões cujos filhos estão temporariamente recolhidos na visualização. */
   collapsedUnions?: ReadonlySet<UnionId>;
+}
+
+/** Cartão de cônjuge, presente apenas no modo Relacionamento. */
+export interface LayoutPartner {
+  /** Identifica o cartão: a mesma pessoa pode aparecer em mais de um lugar. */
+  key: string;
+  personId: PersonId;
+  cardX: number;
+  cardY: number;
+  cardWidth: number;
+  cardHeight: number;
+  /** A pessoa já tem outro cartão nesta árvore; este é só uma referência. */
+  reference: boolean;
+}
+
+/** Qualquer cartão posicionado: pessoa da linhagem ou cônjuge. */
+export interface LayoutCard {
+  key: string;
+  personId: PersonId;
+  cardX: number;
+  cardY: number;
+  cardWidth: number;
+  cardHeight: number;
 }
 
 export interface LayoutUnion {
@@ -44,6 +82,12 @@ export interface LayoutUnion {
   barHeight: number;
   rowY: number | null;
   hue: number;
+  partners: LayoutPartner[];
+  /** Caminho SVG que liga a pessoa ao cônjuge; `null` no modo Pessoa. */
+  link: string | null;
+  dashed: boolean;
+  /** União entre dois descendentes cujos filhos já estão no outro ramo. */
+  repeated: boolean;
 }
 
 export interface LayoutNode {
@@ -60,6 +104,17 @@ export interface LayoutNode {
   cardWidth: number;
   cardHeight: number;
   unions: LayoutUnion[];
+  /** Etiqueta que troca a união exibida; `null` quando não há outra. */
+  switcher?: LayoutSwitcher | null;
+}
+
+export interface LayoutSwitcher {
+  /** Uniões da pessoa que não estão sendo exibidas, em ordem cronológica. */
+  unionIds: UnionId[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface LayoutEdge {
@@ -70,6 +125,8 @@ export interface LayoutEdge {
   fromY: number;
   toX: number;
   toY: number;
+  /** Altura até onde a linha desce reta, antes de curvar até o filho. */
+  trunkY?: number;
   hue: number;
   dashed: boolean;
 }
@@ -79,6 +136,9 @@ export interface TreeLayout {
   nodes: LayoutNode[];
   byId: ReadonlyMap<PersonId, LayoutNode>;
   edges: LayoutEdge[];
+  cards: LayoutCard[];
+  /** Pessoas distintas com cartão, sem contar referências repetidas. */
+  peopleCount: number;
   width: number;
   height: number;
   generations: number;
@@ -86,7 +146,8 @@ export interface TreeLayout {
   hiddenPeopleCount: number;
 }
 
-interface ResolvedOptions {
+export interface ResolvedOptions {
+  viewMode: TreeViewMode;
   maxGenerations: number;
   cardWidth: number;
   cardHeight: number;
@@ -95,9 +156,10 @@ interface ResolvedOptions {
   rowGap: number;
   barHeight: number;
   collapsedUnions?: ReadonlySet<UnionId>;
+  activeUnions?: ReadonlyMap<PersonId, UnionId>;
 }
 
-interface RawUnion {
+export interface RawUnion {
   union: Union;
   partnerIds: PersonId[];
   childIds: PersonId[];
@@ -107,13 +169,21 @@ interface RawUnion {
   barX: number;
   barY: number;
   rowY: number | null;
+  repeated: boolean;
+  /** Campos usados só pelo modo Relacionamento (ver `couple.ts`). */
+  rowX: number;
+  partnerBoxes: Array<{ x: number; y: number }>;
+  trunkStart: number;
+  link: string | null;
 }
 
-interface RawNode {
+export interface RawNode {
   personId: PersonId;
   depth: number;
   hue: number;
   unions: RawUnion[];
+  alternatives: Union[];
+  switcher: { x: number; y: number } | null;
   width: number;
   height: number;
   x: number;
@@ -123,6 +193,7 @@ interface RawNode {
 }
 
 const DEFAULTS: Omit<ResolvedOptions, 'maxGenerations'> = {
+  viewMode: 'person',
   cardWidth: 240,
   cardHeight: 116,
   siblingGap: 32,
@@ -139,6 +210,7 @@ const resolveOptions = (options: TreeLayoutOptions): ResolvedOptions => {
   return {
     ...DEFAULTS,
     ...options,
+    viewMode: options.viewMode ?? DEFAULTS.viewMode,
     maxGenerations,
   };
 };
@@ -169,12 +241,13 @@ const buildRawTree = (
   graph: FamilyGraph,
   rootId: PersonId,
   options: ResolvedOptions,
-): { root: RawNode; hiddenPeopleCount: number } => {
+): { root: RawNode; hiddenPeopleCount: number; inactiveUnions: Union[] } => {
   const order = unionOrder(graph);
   const compareUnions = byStartThenDocumentOrder(order);
   const depthLimit = options.maxGenerations - 1;
   const visited = new Set<PersonId>([rootId]);
   const displayedUnions = new Set<UnionId>();
+  const inactive = new Map<UnionId, Union>();
   let branchHueIndex = 0;
   let hiddenPeopleCount = 0;
 
@@ -184,6 +257,8 @@ const buildRawTree = (
       depth,
       hue,
       unions: [],
+      alternatives: [],
+      switcher: null,
       width: 0,
       height: 0,
       x: 0,
@@ -192,12 +267,20 @@ const buildRawTree = (
       cardY: 0,
     };
 
-    const unions = getUnionsOfPerson(graph, personId).slice().sort(compareUnions);
+    let unions = getUnionsOfPerson(graph, personId).slice().sort(compareUnions);
+    if (options.viewMode === 'relationship') {
+      const active = pickActiveUnion(unions, options.activeUnions?.get(personId));
+      node.alternatives = unions.filter((union) => union !== active);
+      for (const union of node.alternatives) inactive.set(union.id, union);
+      unions = active ? [active] : [];
+    }
 
     for (const union of unions) {
       // Uma união entre dois descendentes apareceria dos dois lados. Mostramos
       // apenas a primeira ocorrência para não posicionar o mesmo ramo duas vezes.
-      if (displayedUnions.has(union.id)) continue;
+      // No modo Relacionamento o casal ainda aparece junto, mas sem os filhos.
+      const repeated = displayedUnions.has(union.id);
+      if (repeated && options.viewMode === 'person') continue;
       displayedUnions.add(union.id);
 
       const raw: RawUnion = {
@@ -206,10 +289,15 @@ const buildRawTree = (
         childIds: [...union.children],
         childNodes: [],
         hiddenChildCount: 0,
-        expanded: depth < depthLimit && !options.collapsedUnions?.has(union.id),
+        expanded: !repeated && depth < depthLimit && !options.collapsedUnions?.has(union.id),
         barX: 0,
         barY: 0,
         rowY: null,
+        repeated,
+        rowX: 0,
+        partnerBoxes: [],
+        trunkStart: 0,
+        link: null,
       };
 
       if (raw.expanded) {
@@ -226,7 +314,7 @@ const buildRawTree = (
               : hue;
           raw.childNodes.push(build(childId, depth + 1, childHue));
         }
-      } else {
+      } else if (!repeated) {
         raw.hiddenChildCount = union.children.length;
         hiddenPeopleCount += union.children.length;
       }
@@ -237,7 +325,10 @@ const buildRawTree = (
     return node;
   };
 
-  return { root: build(rootId, 0, ROOT_HUE), hiddenPeopleCount };
+  const root = build(rootId, 0, ROOT_HUE);
+  // Uma união inativa aqui pode estar ativa no ramo do outro parceiro.
+  const inactiveUnions = [...inactive.values()].filter((union) => !displayedUnions.has(union.id));
+  return { root, hiddenPeopleCount, inactiveUnions };
 };
 
 const measure = (node: RawNode, options: ResolvedOptions): void => {
@@ -306,16 +397,18 @@ const isDashed = (union: Union): boolean =>
 const flatten = (
   root: RawNode,
   options: ResolvedOptions,
-): Pick<TreeLayout, 'nodes' | 'byId' | 'edges' | 'generations' | 'unionCount'> => {
+): Pick<TreeLayout, 'nodes' | 'byId' | 'edges' | 'cards' | 'peopleCount' | 'generations' | 'unionCount'> => {
   const nodes: LayoutNode[] = [];
   const byId = new Map<PersonId, LayoutNode>();
   const edges: LayoutEdge[] = [];
   let generations = 0;
   let unionCount = 0;
+  const couple = options.viewMode === 'relationship';
+  const barWidth = couple ? PILL_WIDTH : options.cardWidth;
 
   const visit = (raw: RawNode): void => {
     generations = Math.max(generations, raw.depth + 1);
-    unionCount += raw.unions.length;
+    unionCount += raw.unions.filter((union) => !union.repeated).length;
 
     const unions: LayoutUnion[] = raw.unions.map((union) => ({
       unionId: union.union.id,
@@ -326,10 +419,26 @@ const flatten = (
       expanded: union.expanded,
       barX: union.barX,
       barY: union.barY,
-      barWidth: options.cardWidth,
+      barWidth,
       barHeight: options.barHeight,
       rowY: union.rowY,
       hue: raw.hue,
+      partners: union.partnerBoxes.flatMap((box, index) => {
+        const personId = union.partnerIds[index];
+        if (personId === undefined) return [];
+        return {
+          key: `${raw.personId}|${union.union.id}|${personId}`,
+          personId,
+          cardX: box.x,
+          cardY: box.y,
+          cardWidth: SPOUSE_WIDTH,
+          cardHeight: SPOUSE_HEIGHT,
+          reference: false,
+        };
+      }),
+      link: union.link,
+      dashed: isDashed(union.union),
+      repeated: union.repeated,
     }));
 
     const node: LayoutNode = {
@@ -345,6 +454,14 @@ const flatten = (
       cardWidth: options.cardWidth,
       cardHeight: options.cardHeight,
       unions,
+      switcher: raw.switcher
+        ? {
+            unionIds: raw.alternatives.map((union) => union.id),
+            ...raw.switcher,
+            width: SPOUSE_WIDTH,
+            height: SWITCHER_HEIGHT,
+          }
+        : null,
     };
 
     nodes.push(node);
@@ -356,10 +473,12 @@ const flatten = (
           unionId: union.union.id,
           parentId: raw.personId,
           childId: child.personId,
-          fromX: union.barX + options.cardWidth / 2,
-          fromY: union.barY + options.barHeight,
+          // No modo Relacionamento a linha desce no eixo do cartão da pessoa.
+          fromX: couple ? raw.cardX + options.cardWidth / 2 : union.barX + barWidth / 2,
+          fromY: couple ? union.trunkStart : union.barY + options.barHeight,
           toX: child.cardX + options.cardWidth / 2,
           toY: child.cardY,
+          ...(couple ? { trunkY: child.cardY - 44 } : {}),
           hue: raw.hue,
           dashed: isDashed(union.union),
         });
@@ -370,7 +489,29 @@ const flatten = (
 
   visit(root);
 
-  return { nodes, byId, edges, generations, unionCount };
+  const { cardWidth, cardHeight } = options;
+  const cards: LayoutCard[] = [];
+  const shown = new Set<PersonId>(byId.keys());
+  for (const node of nodes) {
+    cards.push({
+      key: node.personId,
+      personId: node.personId,
+      cardX: node.cardX,
+      cardY: node.cardY,
+      cardWidth,
+      cardHeight,
+    });
+    for (const union of node.unions) {
+      for (const partner of union.partners) {
+        partner.reference = shown.has(partner.personId);
+        shown.add(partner.personId);
+        const { reference: _reference, ...card } = partner;
+        cards.push(card);
+      }
+    }
+  }
+
+  return { nodes, byId, edges, cards, peopleCount: shown.size, generations, unionCount };
 };
 
 export function buildTreeLayout(
@@ -383,16 +524,29 @@ export function buildTreeLayout(
   }
 
   const resolved = resolveOptions(options);
-  const { root, hiddenPeopleCount } = buildRawTree(graph, rootId, resolved);
+  const { root, hiddenPeopleCount, inactiveUnions } = buildRawTree(graph, rootId, resolved);
 
-  measure(root, resolved);
-  place(root, 0, 0, resolved);
+  if (resolved.viewMode === 'relationship') {
+    measureCouples(root, resolved);
+    placeCouple(root, 0, 0, resolved);
+  } else {
+    measure(root, resolved);
+    place(root, 0, 0, resolved);
+  }
+
+  const flat = flatten(root, resolved);
+  const shown = new Set(flat.cards.map((card) => card.personId));
+  const inactivePeople = new Set(
+    inactiveUnions
+      .flatMap((union) => [...union.partners, ...union.children])
+      .filter((personId) => !shown.has(personId)),
+  );
 
   return {
     rootId,
-    ...flatten(root, resolved),
+    ...flat,
     width: root.width,
     height: root.height,
-    hiddenPeopleCount,
+    hiddenPeopleCount: hiddenPeopleCount + inactivePeople.size,
   };
 }

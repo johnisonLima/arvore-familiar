@@ -306,3 +306,35 @@ Data: 2026-11-17
 - Os cenários cobrem: re-root persistido, skip link, navegação por setas, editor com autosave e restauração de foco, exclusão com confirmação, `Esc`, fixture apenas em sessão, importação hostil, CSP/XSS, exportação com e sem privados, culling e `will-change`.
 - Falhas geram trace, screenshot e contexto em `test-results/`, ignorado pelo Git.
 - `npm test` continua rápido e sem navegador; `npm run test:e2e` é o portão antes de cada fase.
+
+## ADR-021 — Modo Relacionamento com o casal lado a lado
+
+Data: 2026-12-22 · Posição do casal substituída pela ADR-022
+
+**Decisão:** o seletor "Visualização" escolhe entre dois layouts. `person` mantém o cônjuge na barra de união (ADR-011). `relationship` cria um cartão para cada cônjuge ao lado da pessoa, com o ♥ entre eles e os filhos saindo desse ponto. A medida do casal fica em `src/layout/couple.ts`.
+
+**Motivo:** o seletor existia, mas só mudava o estilo da barra. A posição dos cartões precisa ser decidida no layout, não no CSS.
+
+**Consequências:**
+
+- A pessoa aparece uma vez. A união atual fica à direita e as anteriores à esquerda; uniões encerradas são as com `end` ou situação divorciada, separada ou viúva.
+- Uniões não vizinhas são ligadas por uma linha acima dos cartões, e cada união mantém o seu grupo de filhos.
+- Num casal de dois descendentes, os filhos aparecem só no primeiro ramo; os cartões de cônjuge são referências, com borda tracejada.
+- Uma pessoa pode ter mais de um cartão, então foco e navegação usam `data-card-key`, não o id da pessoa.
+- O modo é salvo em `arvore-familiar:view`; preferências antigas, sem o campo, abrem no modo Pessoa.
+
+## ADR-022 — Uma união ativa por pessoa e cônjuge em degrau
+
+Data: 2026-12-22
+
+**Decisão:** no modo Relacionamento, cada pessoa mostra uma única união. O cônjuge fica um degrau abaixo, num cartão menor, e uma etiqueta `⇄` indica as outras uniões e troca a que está visível.
+
+**Motivo:** com o casal lado a lado, o cônjuge parecia mais um irmão, e pessoas com várias uniões deixavam a árvore larga e confusa.
+
+**Consequências:**
+
+- Abre a união atual: a mais recente sem `end` e sem situação divorciada, separada ou viúva. Sem nenhuma, abre a última encerrada.
+- Com uma alternativa, a etiqueta troca direto; com duas ou mais, abre uma lista. Filhos sem outro genitor informado também são uma alternativa.
+- Parceiros e filhos de uniões inativas não são desenhados e entram em "não exibidos". A etiqueta informa o número de filhos.
+- A escolha vale até recarregar a página. Subir de um filho para o genitor ativa a união em que o filho nasceu.
+- Só irmãos e primos dividem uma linha, e cada geração começa na mesma altura.

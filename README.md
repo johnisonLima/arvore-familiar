@@ -28,6 +28,11 @@ http://localhost:5173/?familia=fixture&admin=1
 
 O protótipo visual antigo continua em `Árvore Familiar — Zoom Infinito.html`.
 
+## Modos de visualização
+
+- **Pessoa:** um cartão por pessoa da linhagem; o cônjuge aparece na barra de união.
+- **Relacionamento:** o cônjuge ganha um cartão próprio, um degrau abaixo da pessoa, com os filhos abaixo do casal. Só uma união aparece por vez, começando pela atual; a etiqueta `⇄` mostra as outras e troca a que está visível. Clicar no ♥ recolhe os filhos; clicar no cônjuge abre a árvore dele.
+
 ## Persistência e arquivos
 
 O painel `▤ Dados` fica no canto inferior esquerdo:
@@ -42,7 +47,7 @@ O `localStorage` guarda dois registros independentes:
 | Chave | Conteúdo |
 | --- | --- |
 | `arvore-familiar:document` | Envelope `{ format, formatVersion, savedAt, data }` com o documento validado |
-| `arvore-familiar:view` | Última raiz e limite de gerações (`2`–`5` ou `Todas`) |
+| `arvore-familiar:view` | Última raiz, limite de gerações (`2`–`5` ou `Todas`) e modo de visualização |
 
 Limites desta fase:
 
@@ -139,6 +144,7 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 │   │   └── relationship.ts                # BFS e rótulos de parentesco
 │   ├── layout/
 │   │   ├── tree.ts                        # layout plano por geração e uniões
+│   │   ├── couple.ts                      # modo Relacionamento: cônjuge em degrau
 │   │   └── large-family.test.ts           # layout com centenas de pessoas
 │   ├── editor/
 │   │   ├── ids.ts                         # ids legíveis e estáveis para novas entidades

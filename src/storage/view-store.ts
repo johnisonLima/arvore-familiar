@@ -13,9 +13,13 @@ export const VIEW_FORMAT_VERSION = 1;
 
 export type GenerationPreference = number | 'all';
 
+export type ViewModePreference = 'person' | 'relationship';
+
 export interface ViewPreferences {
   rootId: string | null;
   generations: GenerationPreference;
+  /** Ausente em preferências antigas; equivale a `person`. */
+  viewMode?: ViewModePreference;
 }
 
 export interface StoredViewPreferences extends ViewPreferences {
@@ -54,7 +58,11 @@ const normalizePreferences = (value: unknown): ViewPreferences | null => {
   if (value.rootId !== null && value.rootId !== undefined && rootId === null) return null;
   if (!isGenerationPreference(value.generations)) return null;
 
-  return { rootId, generations: value.generations };
+  return {
+    rootId,
+    generations: value.generations,
+    viewMode: value.viewMode === 'relationship' ? 'relationship' : 'person',
+  };
 };
 
 const errorMessage = (error: unknown): string =>

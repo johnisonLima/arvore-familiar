@@ -8,6 +8,7 @@ import { createDataPanel, type DataAction, type DataStatus } from './view/data-p
 import {
   createTreeView,
   type GenerationsSetting,
+  type TreeViewMode,
   type TreeView,
 } from './view/tree-view';
 import { createFamilyDocumentStore } from './storage/document-store';
@@ -76,6 +77,7 @@ const formatMoment = (iso: string | null): string => {
 interface RenderOptions {
   rootId?: string;
   generations?: GenerationsSetting;
+  viewMode?: TreeViewMode;
   trackView?: boolean;
 }
 
@@ -151,10 +153,13 @@ function applyDocument(next: FamilyData, focus?: EditorFocus): boolean {
 function render(data: FamilyData, options: RenderOptions = {}): void {
   const graph = buildFamilyGraph(data);
   current = data;
+  // Importar ou restaurar troca o documento, mas não o modo escolhido.
+  const viewMode = options.viewMode ?? view?.getState().viewMode;
   view?.destroy();
   view = createTreeView(app, graph, {
     rootId: options.rootId,
     generations: options.generations,
+    viewMode,
     onStateChange:
       options.trackView === false
         ? undefined
@@ -162,6 +167,7 @@ function render(data: FamilyData, options: RenderOptions = {}): void {
             viewStore.save({
               rootId: state.rootId,
               generations: state.generations,
+              viewMode: state.viewMode,
             });
           },
     onToggleEditor: adminMode ? (rootId) => {
@@ -295,6 +301,7 @@ function boot(): void {
   let data: FamilyData;
   let rootId: string | undefined;
   let generations: GenerationsSetting = 'all';
+  let viewMode: TreeViewMode = 'person';
   let trackView = true;
   let initialStatus: DataStatus;
 
@@ -334,12 +341,13 @@ function boot(): void {
     if (storedView.status === 'ok') {
       rootId = storedView.preferences.rootId ?? undefined;
       generations = storedView.preferences.generations;
+      viewMode = storedView.preferences.viewMode ?? 'person';
     } else if (storedView.status === 'error') {
       console.warn(`Preferências de visualização ignoradas: ${storedView.message}`);
     }
   }
 
-  render(data, { rootId, generations, trackView });
+  render(data, { rootId, generations, viewMode, trackView });
   panel.setStatus(initialStatus);
 
   if (storageNotice) {

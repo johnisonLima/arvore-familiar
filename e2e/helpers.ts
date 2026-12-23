@@ -89,6 +89,8 @@ export async function storedDocument(page: Page): Promise<FamilyData | null> {
 export function collectErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on('console', (message: ConsoleMessage) => {
+    // O navegador pede /favicon.ico sozinho; o 404 não é erro do app.
+    if (message.location().url.endsWith('/favicon.ico')) return;
     if (message.type() === 'error') errors.push(message.text());
   });
   page.on('pageerror', (error) => errors.push(error.message));

@@ -719,17 +719,135 @@ select {
   }
 }
 
-.is-relationship-view .union-bar {
-  border-width: 2px;
-  box-shadow: 0 4px 12px hsl(var(--hue) 60% 35% / 0.2);
-}
-
 .union-bar[data-toggle-union] { cursor: pointer; }
 .union-bar[data-toggle-union]:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .union-bar[data-toggle-union]::after { content: '⌄'; margin-left: auto; font-weight: 700; }
 .union-bar[data-toggle-union][aria-expanded='false']::after { content: '›'; }
-.union-bar.is-relationship-view .union-bar__names { display: flex; }
-.union-bar.is-relationship-view .union-bar__aside { display: flex; }
+
+/* Modo Relacionamento: cônjuge um degrau abaixo da pessoa, com o ♥ ao lado */
+
+.union-bar.union-bar--pill {
+  justify-content: center;
+  gap: 5px;
+  padding: 0 7px;
+  border: 2px solid hsl(var(--hue) 55% 48% / 0.4);
+  background: var(--card);
+}
+
+.union-bar--pill .union-bar__aside { display: flex; margin-left: 0; }
+.union-bar--pill[data-toggle-union]::after { margin-left: 0; }
+
+.person-card--spouse { border-color: hsl(var(--hue) 40% 52% / 0.32); }
+.person-card--spouse.is-reference { border-style: dashed; }
+
+.person-card__relation {
+  margin: 3px 0 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted-strong);
+}
+
+[data-lod='compact'] .person-card__relation { display: none; }
+
+.person-card.person-card--spouse {
+  padding: 8px 10px;
+  gap: 9px;
+  border-radius: 14px;
+}
+
+.person-card--spouse .person-card__avatar {
+  width: 38px;
+  height: 38px;
+  font-size: 14px;
+}
+
+.person-card--spouse .person-card__name { font-size: 14px; }
+[data-lod='compact'] .person-card--spouse .person-card__name { font-size: 17px; }
+
+/* Etiqueta ⇄ e lista de outros relacionamentos */
+
+.relation-switcher {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px dashed hsl(var(--hue) 45% 45% / 0.6);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted-strong);
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.relation-switcher:hover { border-style: solid; }
+
+.relation-switcher:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.relation-switcher__icon { flex: none; font-size: 13px; }
+
+.relation-switcher__name {
+  flex: 0 1 auto;
+  min-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.relation-switcher__details {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.relation-switcher__children { flex: none; margin-left: auto; font-weight: 600; }
+
+[data-lod='compact'] .relation-switcher { font-size: 15px; }
+[data-lod='compact'] .relation-switcher__details { display: none; }
+
+.relation-menu {
+  position: fixed;
+  z-index: 6;
+  display: grid;
+  gap: 4px;
+  width: min(280px, calc(100vw - 24px));
+  max-height: min(320px, calc(100vh - 24px));
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid hsl(34 40% 45% / 0.35);
+  border-radius: 14px;
+  /* --card é translúcida; a lista fica sobre outros cartões. */
+  background: linear-gradient(var(--card), var(--card)), var(--bg);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.2);
+}
+
+.relation-menu__item {
+  display: grid;
+  gap: 2px;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.relation-menu__item:hover { background: hsl(34 60% 50% / 0.14); }
+.relation-menu__item:focus-visible { outline: 3px solid var(--focus); outline-offset: -2px; }
+.relation-menu__name { font-weight: 600; }
+.relation-menu__details { color: var(--muted-strong); font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
   .tree-world,
