@@ -26,8 +26,6 @@ A página inicial carrega o seed real em modo público, sem controles de ediçã
 http://localhost:5173/?familia=fixture&admin=1
 ```
 
-O protótipo visual antigo continua em `Árvore Familiar — Zoom Infinito.html`.
-
 ## Modos de visualização
 
 - **Pessoa:** um cartão por pessoa da linhagem; o cônjuge aparece na barra de união.
@@ -36,7 +34,7 @@ O protótipo visual antigo continua em `Árvore Familiar — Zoom Infinito.html`
 ## Navegação
 
 - **Busca** (atalho `/`): por nome ou apelido, sem depender de acentos. Se a pessoa pertence à árvore atual, a câmera vai até ela e abre a união, o ramo ou as gerações que a escondiam; senão, a árvore dela é aberta.
-- **Link direto:** `?pessoa=<id>` abre a árvore naquela pessoa. O botão **Copiar link** gera o endereço, sem `admin=1`. Um id inexistente abre a raiz padrão. Mudar o id de uma pessoa invalida os links antigos dela.
+- **Link direto:** `?pessoa=<id>` abre a árvore naquela pessoa. O botão **Copiar link** gera o endereço, sem `admin=1`. Um id inexistente abre a raiz padrão. Mudar o id de uma pessoa invalida os links antigos dela, a menos que o id anterior entre em `src/data/former-ids.ts`.
 - **Voltar e avançar** do navegador percorrem as pessoas abertas.
 - **Família do cônjuge:** `↑ pais` no cartão do cônjuge (modo Relacionamento) ou os botões `♥` no painel (modo Pessoa).
 
@@ -132,8 +130,8 @@ Acima de 120 nós no layout, a árvore renderiza apenas os cartões e arestas pr
 
 ## Testes
 
-- `npm test` roda o Vitest apenas em `src/**/*.test.ts` (174 testes).
-- `npm run test:e2e` roda o Playwright em Chromium contra o Vite na porta 4173 (17 testes), cobrindo árvore, editor, acessibilidade com axe-core, segurança/importação e culling/performance.
+- `npm test` roda o Vitest apenas em `src/**/*.test.ts`.
+- `npm run test:e2e` roda o Playwright em Chromium contra o Vite na porta 4173, cobrindo árvore, editor, acessibilidade com axe-core, segurança/importação e culling/performance.
 - Falhas geram trace e screenshot em `test-results/`, ignorado pelo Git.
 
 ## Decisões aprovadas
@@ -193,6 +191,7 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 │       ├── legacy-seed.ts                 # cópia fiel do seed do HTML legado
 │       ├── migrate-v0.ts                  # migração linhagem única → uniões
 │       ├── family.json                    # a família real; nunca é gerada
+│       ├── former-ids.ts                  # ids antigos ainda aceitos em links e JSONs
 │       └── load.ts                        # parse + validação
 ├── e2e/
 │   ├── helpers.ts                         # seed, storage, axe e família sintética
@@ -210,9 +209,6 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 ├── docs/
 │   ├── decisions.md                       # ADRs
 │   └── schema.md                          # schema, invariantes e migração
-├── Árvore Familiar — Zoom Infinito.html   # protótipo v1 (legado)
-├── Árvore Familiar — Zoom Infinito.md
-└── Árvore Familiar — Zoom Infinito.pdf
 ```
 
 ## O que a Fase 5 entrega
@@ -306,7 +302,3 @@ O schema completo e as invariantes estão em [`docs/schema.md`](docs/schema.md).
 | 9 | Persistência durável, banco de documentos e colaboração | Planejada |
 
 Cada fase termina com relatório e `git diff`, e só avança após confirmação. Escopo, critérios de aceite e riscos das fases 6–9 estão em [`docs/roadmap.md`](docs/roadmap.md).
-
-## Protótipo legado
-
-Abra `Árvore Familiar — Zoom Infinito.html` diretamente no navegador. O arquivo é autocontido e não depende de servidor. Ele será mantido apenas como referência durante a migração.

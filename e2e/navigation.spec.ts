@@ -95,6 +95,26 @@ test('o link vale mais que a última visita', async ({ page }) => {
   await expect(hudName(page)).toHaveText(seed.persons[second].name);
 });
 
+test('link com id antigo abre a pessoa e corrige o endereço', async ({ page }) => {
+  await openApp(page, { admin: false });
+  const joelson = 'p-joelson-almeida-lima';
+  await page.goto('/?pessoa=p-rafael-costa');
+  await expect(hudName(page)).toHaveText(seed.persons[joelson].name);
+  await expect(page).toHaveURL(new RegExp(`pessoa=${joelson}$`));
+});
+
+test('cópia local com ids antigos é atualizada ao abrir', async ({ page }) => {
+  await openApp(page, {
+    document: {
+      schemaVersion: 1,
+      meta: { title: 'Antiga', rootPersonId: 'p-dora-albuquerque' },
+      persons: { 'p-dora-albuquerque': { id: 'p-dora-albuquerque', name: 'Adelina' } },
+      unions: {},
+    },
+  });
+  await expect(person(page, 'p-adelina-salgado-santos')).toHaveCount(1);
+});
+
 test('chega aos pais do cônjuge nos dois modos', async ({ page }) => {
   await openApp(page, { fixture: true, admin: false });
   await page.locator(mode).selectOption('relationship');

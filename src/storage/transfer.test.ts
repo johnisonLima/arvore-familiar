@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import familyJson from '../data/family.json';
+import familyJson from '../../fixtures/legacy-family.json';
 import type { FamilyData } from '../domain/types';
 import { validateFamilyData } from '../domain/validate';
 import { DOCUMENT_FORMAT, DOCUMENT_FORMAT_VERSION } from './document-store';

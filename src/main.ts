@@ -2,6 +2,7 @@ import './style.css';
 import fixtureJson from '../fixtures/family.fixture.json';
 import familyJson from './data/family.json';
 import type { FamilyData } from './domain/types';
+import { resolvePersonId, upgradeFormerIds } from './data/former-ids';
 import { loadFamilyData } from './data/load';
 import { buildFamilyGraph, type FamilyGraph } from './domain/graph';
 import { createDataPanel, type DataAction, type DataStatus } from './view/data-panel';
@@ -350,7 +351,7 @@ async function importDocument(file: File): Promise<void> {
   panel.setBusy(true);
 
   try {
-    const data = await readFamilyFile(file);
+    const data = upgradeFormerIds(await readFamilyFile(file));
     const losesPrivate = data.meta.redacted === true && !current?.meta.redacted && !fixtureMode;
     const confirmed = await confirmDiscard(
       `Substituir a árvore por ${file.name}`,
@@ -482,7 +483,7 @@ function boot(): void {
     const stored = documentStore.load();
 
     if (stored.status === 'ok') {
-      data = stored.document.data;
+      data = upgradeFormerIds(stored.document.data);
       initialStatus = {
         tone: 'local',
         title: 'Salvo localmente',
@@ -507,7 +508,7 @@ function boot(): void {
 
     const storedView = viewStore.load();
     if (storedView.status === 'ok') {
-      rootId = storedView.preferences.rootId ?? undefined;
+      rootId = resolvePersonId(data, storedView.preferences.rootId) ?? undefined;
       generations = storedView.preferences.generations;
       viewMode = storedView.preferences.viewMode ?? 'person';
     } else if (storedView.status === 'error') {
@@ -516,8 +517,7 @@ function boot(): void {
   }
 
   // Um link compartilhado vale mais que a última visita; id inexistente é ignorado.
-  const linkedId = personFromUrl();
-  if (linkedId && data.persons[linkedId]) rootId = linkedId;
+  rootId = resolvePersonId(data, personFromUrl()) ?? rootId;
 
   render(data, { rootId, generations, viewMode, trackView });
   panel.setStatus(data.meta.redacted ? PUBLIC_COPY_STATUS : initialStatus);
@@ -578,10 +578,7 @@ try {
   }
   window.addEventListener('popstate', () => {
     if (!current) return;
-    const linkedId = personFromUrl();
-    view?.setRoot(
-      linkedId && current.persons[linkedId] ? linkedId : current.meta.rootPersonId,
-    );
+    view?.setRoot(resolvePersonId(current, personFromUrl()) ?? current.meta.rootPersonId);
   });
 } catch (error) {
   const pre = document.createElement('pre');

@@ -388,3 +388,19 @@ Data: 2026-12-22
 - Alterada em outra aba, a árvore deixa de ser salva nesta até recarregar. Não há mesclagem.
 - `generate:data` grava em `fixtures/legacy-family.json`, nunca em `src/data/family.json`.
 - Arrastar um JSON para a tela só funciona com `?admin=1`.
+
+## ADR-026 — IDs da família de exemplo substituídos
+
+Data: 2026-12-22
+
+**Decisão:** onze pessoas e cinco uniões, criadas por cima da família de exemplo, receberam ids derivados dos nomes reais. `src/data/former-ids.ts` guarda a correspondência.
+
+**Motivo:** os ids aparecem nos links (ADR-023), e um endereço com o nome de outra pessoa confunde quem o recebe.
+
+**Consequências:**
+
+- Links e preferências antigos são resolvidos para o id atual, e a URL é corrigida ao abrir.
+- Cópias locais e JSONs exportados antes da troca são atualizados ao carregar.
+- Uma pessoa cujo nome ainda combina com o id antigo não é alterada: é o caso da própria família de exemplo.
+- Corrigir a grafia de um nome não exige mudar o id. Ids que mudarem devem entrar na lista.
+- Os testes de edição e de exportação usam `fixtures/legacy-family.json`, para não depender dos dados reais.
