@@ -338,3 +338,19 @@ Data: 2026-12-22
 - Parceiros e filhos de uniões inativas não são desenhados e entram em "não exibidos". A etiqueta informa o número de filhos.
 - A escolha vale até recarregar a página. Subir de um filho para o genitor ativa a união em que o filho nasceu.
 - Só irmãos e primos dividem uma linha, e cada geração começa na mesma altura.
+
+## ADR-023 — Busca, link direto e histórico do navegador
+
+Data: 2026-12-22
+
+**Decisão:** a busca localiza a pessoa na árvore atual e só troca de raiz quando ela não pertence a essa árvore. A raiz fica em `?pessoa=<id>`: reenraizar cria uma entrada no histórico, e a raiz padrão não aparece na URL.
+
+**Motivo:** trocar de raiz a cada busca faria perder o contexto. A URL permite compartilhar uma pessoa e usar o botão voltar, sem servidor nem rotas no GitHub Pages.
+
+**Consequências:**
+
+- `findDescentPath` calcula as uniões a ativar até a pessoa; se ainda assim ela não aparecer, o limite de gerações volta para "Todas".
+- O link vale mais que a última visita salva. Ids inexistentes são ignorados.
+- O link copiado nunca leva `admin=1`. Ele não é controle de acesso.
+- Os ids passam a fazer parte de endereços compartilhados: renomeá-los quebra links.
+- A câmera posiciona o cartão ao lado do painel ou, sem espaço, abaixo dele.

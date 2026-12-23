@@ -33,6 +33,13 @@ O protótipo visual antigo continua em `Árvore Familiar — Zoom Infinito.html`
 - **Pessoa:** um cartão por pessoa da linhagem; o cônjuge aparece na barra de união.
 - **Relacionamento:** o cônjuge ganha um cartão próprio, um degrau abaixo da pessoa, com os filhos abaixo do casal. Só uma união aparece por vez, começando pela atual; a etiqueta `⇄` mostra as outras e troca a que está visível. Clicar no ♥ recolhe os filhos; clicar no cônjuge abre a árvore dele.
 
+## Navegação
+
+- **Busca** (atalho `/`): por nome ou apelido, sem depender de acentos. Se a pessoa pertence à árvore atual, a câmera vai até ela e abre a união, o ramo ou as gerações que a escondiam; senão, a árvore dela é aberta.
+- **Link direto:** `?pessoa=<id>` abre a árvore naquela pessoa. O botão **Copiar link** gera o endereço, sem `admin=1`. Um id inexistente abre a raiz padrão. Mudar o id de uma pessoa invalida os links antigos dela.
+- **Voltar e avançar** do navegador percorrem as pessoas abertas.
+- **Família do cônjuge:** `↑ pais` no cartão do cônjuge (modo Relacionamento) ou os botões `♥` no painel (modo Pessoa).
+
 ## Persistência e arquivos
 
 O painel `▤ Dados` fica no canto inferior esquerdo:
@@ -141,7 +148,9 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 │   │   ├── types.ts                       # schema v1 em TypeScript
 │   │   ├── validate.ts                    # validação runtime, invariantes e limites
 │   │   ├── graph.ts                       # índices, pais, filhos, irmãos, ancestrais
-│   │   └── relationship.ts                # BFS e rótulos de parentesco
+│   │   ├── relationship.ts                # BFS e rótulos de parentesco
+│   │   ├── search.ts                      # busca por nome e apelido
+│   │   └── path.ts                        # uniões a abrir para chegar a uma pessoa
 │   ├── layout/
 │   │   ├── tree.ts                        # layout plano por geração e uniões
 │   │   ├── couple.ts                      # modo Relacionamento: cônjuge em degrau
@@ -153,6 +162,7 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 │   │   ├── tree-view.ts                   # câmera, cards, HUD, re-root, foco e culling
 │   │   ├── culling.ts                     # viewport do mundo e interseções
 │   │   ├── navigation.ts                  # navegação espacial entre cartões
+│   │   ├── search-box.ts                  # campo de busca (combobox)
 │   │   ├── editor-panel.ts                # formulários de edição e confirmações
 │   │   ├── data-panel.ts                  # importar, exportar e estado local
 │   │   └── format.ts                      # iniciais, datas e rótulos de união

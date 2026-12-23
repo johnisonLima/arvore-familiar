@@ -1,4 +1,6 @@
-import { getParentUnions, parentsOf, type FamilyGraph } from '../domain/graph';
+import { getParentUnions, parentsOf, spousesOf, type FamilyGraph } from '../domain/graph';
+import { findDescentPath } from '../domain/path';
+import { searchPeople } from '../domain/search';
 import type { PersonId, Union } from '../domain/types';
 import {
   buildTreeLayout,
@@ -19,6 +21,7 @@ import {
   viewportRect,
   type WorldRect,
 } from './culling';
+import { createSearchBox, type SearchResult } from './search-box';
 import { findDirectionalNode, type NavigationDirection } from './navigation';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -34,6 +37,7 @@ const CULL_THRESHOLD = 120;
 /** Margem de tela mantida renderizada além da borda. */
 const CULL_MARGIN = 420;
 const WHEEL_SETTLE_MS = 180;
+const FOUND_HIGHLIGHT_MS = 2600;
 const PERF_ENABLED = new URLSearchParams(window.location.search).has('debug');
 
 export type GenerationsSetting = number | 'all';
@@ -51,6 +55,8 @@ export interface TreeViewOptions {
   viewMode?: TreeViewMode;
   /** Chamado quando o usuário reenraíza, muda as gerações ou o modo de visualização. */
   onStateChange?: (state: TreeViewState) => void;
+  /** Endereço que abre a árvore já na pessoa; sem ele, não há botão de copiar. */
+  linkTo?: (rootId: PersonId) => string;
   /** Abre/fecha o editor pelo botão do HUD, recebendo a raiz atual. */
   onToggleEditor?: (rootId: PersonId) => void;
   /** Clique num cartão enquanto o modo de edição está ativo. */
@@ -170,6 +176,13 @@ export function createTreeView(
 
   const parentsWrap = element('span', 'hud__parents');
 
+  const linkButton = element('button', 'hud__button', 'Copiar link');
+  linkButton.type = 'button';
+  linkButton.title = 'Copiar o link desta pessoa';
+  linkButton.hidden = !options.linkTo;
+
+  const searchBox = createSearchBox({ search: searchResults, onSelect: goToPerson });
+
   const generationsLabel = element('label', 'hud__label', 'Gerações');
   const generationsSelect = element('select', 'hud__select');
   for (const value of [2, 3, 4, 5]) {
@@ -200,10 +213,10 @@ export function createTreeView(
   viewModeLabel.append(viewModeSelect);
   const primaryControls = element('div', 'hud__primary-actions');
   primaryControls.append(viewModeLabel);
-  moreActions.append(homeButton, parentsWrap, editButton, generationsLabel);
+  moreActions.append(homeButton, parentsWrap, linkButton, editButton, generationsLabel);
   moreMenu.append(moreSummary, moreActions);
   actions.append(primaryControls, moreMenu);
-  hud.append(eyebrow, name, meta, stats, actions);
+  hud.append(eyebrow, name, meta, stats, searchBox.element, actions);
 
   const controls = element('div', 'tree-controls');
   const zoomInButton = element('button', 'tree-control', '+');
@@ -262,6 +275,10 @@ export function createTreeView(
   /** Escolhas feitas na etiqueta ⇄; valem só até recarregar a página. */
   const activeUnions = new Map<PersonId, string>();
   let relationMenu: HTMLElement | null = null;
+  /** Cartão ou união destacados depois de uma busca. */
+  let found: { cardKey?: string; unionId?: string } | null = null;
+  let foundTimer = 0;
+  let linkTimer = 0;
   layout = buildLayout();
   host.classList.toggle('is-relationship-view', viewMode === 'relationship');
 
@@ -389,14 +406,39 @@ export function createTreeView(
     const rootNode = layout.byId.get(layout.rootId);
     if (!rootNode) return computeFit();
 
-    const fitZoom = computeFit().z;
-    const zoom = clamp(Math.max(fitZoom, 0.95), MIN_ZOOM, 1.15);
-    const centerX = rootNode.cardX + rootNode.cardWidth / 2;
-    const centerY = rootNode.cardY + rootNode.cardHeight / 2;
+    const spouse = rootNode.unions[0]?.partners[0];
+    return frameRect({
+      x: rootNode.cardX,
+      y: rootNode.cardY,
+      width: spouse
+        ? Math.max(rootNode.cardWidth, spouse.cardX + spouse.cardWidth - rootNode.cardX)
+        : rootNode.cardWidth,
+      height: rootNode.cardHeight,
+    });
+  }
+
+  /** Câmera que mostra o retângulo em zoom de leitura, sem ficar sob o painel. */
+  function frameRect(rect: { x: number; y: number; width: number; height: number }): Camera {
+    const zoom = clamp(Math.max(computeFit().z, 0.95), MIN_ZOOM, 1.15);
+    const halfWidth = (rect.width * zoom) / 2;
+    const halfHeight = (rect.height * zoom) / 2;
+    let screenX = window.innerWidth / 2;
+    let screenY = window.innerHeight * 0.38;
+
+    const margin = 20;
+    const panel = hud.getBoundingClientRect();
+    const clearLeft = panel.right + margin;
+    const clearTop = panel.bottom + margin;
+    if (screenX - halfWidth < clearLeft && screenY - halfHeight < clearTop) {
+      // Ao lado do painel, se couber antes dos botões de zoom; senão, abaixo.
+      const rightLimit = controls.getBoundingClientRect().left - margin;
+      if (clearLeft + halfWidth * 2 <= rightLimit) screenX = clearLeft + halfWidth;
+      else screenY = clearTop + halfHeight;
+    }
 
     return {
-      x: window.innerWidth / 2 - centerX * zoom,
-      y: window.innerHeight * 0.38 - centerY * zoom,
+      x: screenX - (rect.x + rect.width / 2) * zoom,
+      y: screenY - (rect.y + rect.height / 2) * zoom,
       z: zoom,
     };
   }
@@ -457,11 +499,143 @@ export function createTreeView(
     }, 150);
   }
 
-  function reRoot(personId: PersonId): void {
+  /** Sobe de um filho para o genitor, mostrando a união em que o filho nasceu. */
+  function goToParent(parentId: PersonId, childId: PersonId): void {
+    const [birthUnion] = getParentUnions(graph, childId);
+    if (birthUnion) {
+      activeUnions.set(parentId, birthUnion.id);
+      collapsedUnions.delete(birthUnion.id);
+    }
+    reRoot(parentId);
+  }
+
+  function searchResults(query: string): SearchResult[] {
+    return searchPeople(graph, query).map((person) => {
+      const parents = parentsOf(graph, person.id).map((parent) => firstName(parent.name));
+      const spouses = spousesOf(graph, person.id).map((spouse) => firstName(spouse.name));
+      const child = person.sex === 'M' ? 'filho' : person.sex === 'F' ? 'filha' : 'filho(a)';
+      const kinship =
+        parents.length > 0
+          ? `${child} de ${parents.join(' e ')}`
+          : spouses.length > 0
+            ? `cônjuge de ${spouses.join(' e ')}`
+            : '';
+      return {
+        id: person.id,
+        name: person.name,
+        context: [person.aliases?.join(', '), lifespan(person), kinship]
+          .filter(Boolean)
+          .join(' · '),
+      };
+    });
+  }
+
+  /** Onde a pessoa está desenhada: num cartão ou, no modo Pessoa, numa barra. */
+  function locate(personId: PersonId) {
+    const card =
+      layout.cards.find((item) => item.key === personId) ??
+      layout.cards.find((item) => item.personId === personId);
+    if (card) {
+      const { cardX: x, cardY: y, cardWidth: width, cardHeight: height } = card;
+      return { cardKey: card.key, rect: { x, y, width, height } };
+    }
+    for (const node of layout.nodes) {
+      const union = node.unions.find((item) => item.partnerIds.includes(personId));
+      if (!union) continue;
+      const { cardX: x, cardY: y, cardWidth: width } = node;
+      return {
+        cardKey: node.personId,
+        unionId: union.unionId,
+        rect: { x, y, width, height: union.barY + union.barHeight - y },
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Leva até a pessoa sem trocar de árvore quando ela já pertence a esta:
+   * abre uniões inativas, ramos recolhidos e gerações ocultas no caminho.
+   */
+  function goToPerson(personId: PersonId): void {
+    hideHint();
+    let target = locate(personId);
+
+    if (!target) {
+      const path = findDescentPath(graph, rootId, personId);
+      if (path) {
+        for (const step of path) {
+          activeUnions.set(step.personId, step.unionId);
+          collapsedUnions.delete(step.unionId);
+        }
+        layout = buildLayout();
+        target = locate(personId);
+        if (!target && generations !== 'all') {
+          generations = 'all';
+          generationsSelect.value = 'all';
+          notifyState();
+          layout = buildLayout();
+          target = locate(personId);
+        }
+      }
+    }
+
+    if (!target) {
+      reRoot(personId, true);
+      return;
+    }
+
+    const { cardKey, unionId, rect } = target;
+    markFound(unionId ? { unionId } : { cardKey });
+    navFocusId = cardKey;
+    const camera = frameRect(rect);
+    hasInteracted = true;
+    anchor = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    if (prefersReducedMotion) {
+      flight = null;
+      cam = { ...camera };
+      targetZoom = camera.z;
+      applyCamera();
+    } else {
+      flyTo(camera, 650);
+    }
+    renderWorld();
+    updateHud();
+    focusPersonCard(cardKey, true);
+    announce(`${personOf(personId).name} em destaque na árvore.`);
+  }
+
+  function markFound(next: { cardKey?: string; unionId?: string }): void {
+    found = next;
+    window.clearTimeout(foundTimer);
+    foundTimer = window.setTimeout(() => {
+      found = null;
+      for (const item of world.querySelectorAll('.is-found')) item.classList.remove('is-found');
+    }, FOUND_HIGHLIGHT_MS);
+  }
+
+  async function copyLink(): Promise<void> {
+    const link = options.linkTo?.(rootId);
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      linkButton.textContent = '✓ Link copiado';
+      announce('Link copiado.');
+      window.clearTimeout(linkTimer);
+      linkTimer = window.setTimeout(() => {
+        linkButton.textContent = 'Copiar link';
+      }, 2000);
+    } catch {
+      // Sem permissão de área de transferência: o link fica pronto para copiar.
+      window.prompt('Copie o link:', link);
+    }
+  }
+
+  function reRoot(personId: PersonId, highlight = false): void {
     if (!graph.persons.has(personId) || personId === rootId) return;
     hideHint();
     rootId = personId;
     navFocusId = personId;
+    if (highlight) markFound({ cardKey: personId });
     notifyState();
 
     swapTo(() => {
@@ -476,6 +650,7 @@ export function createTreeView(
       anchor = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
       applyCamera();
       scheduleCull();
+      if (highlight) focusPersonCard(personId, true);
       announceRoot();
     });
   }
@@ -590,12 +765,22 @@ export function createTreeView(
         const button = element('button', 'hud__button', `↑ ${firstName(parent.name)}`);
         button.type = 'button';
         button.title = `Reenraizar em ${parent.name}`;
-        button.addEventListener('click', () => {
-          // Subir a partir de um filho mostra a união em que ele nasceu.
-          const [birthUnion] = getParentUnions(graph, rootId);
-          if (birthUnion) activeUnions.set(parent.id, birthUnion.id);
-          reRoot(parent.id);
-        });
+        button.addEventListener('click', () => goToParent(parent.id, rootId));
+        parentsWrap.append(button);
+      }
+    }
+
+    // No modo Pessoa o cônjuge não tem cartão para clicar.
+    const spouses = viewMode === 'person' ? spousesOf(graph, rootId) : [];
+    if (spouses.length > 0) {
+      parentsWrap.append(
+        element('span', 'hud__parents-label', spouses.length === 1 ? 'Cônjuge' : 'Cônjuges'),
+      );
+      for (const spouse of spouses) {
+        const button = element('button', 'hud__button', `♥ ${firstName(spouse.name)}`);
+        button.type = 'button';
+        button.title = `Reenraizar em ${spouse.name}`;
+        button.addEventListener('click', () => reRoot(spouse.id));
         parentsWrap.append(button);
       }
     }
@@ -618,6 +803,7 @@ export function createTreeView(
             unionId: active.closest<HTMLElement>('[data-union-id]')?.dataset.unionId ?? null,
             relationsOf:
               active.closest<HTMLElement>('[data-relations-of]')?.dataset.relationsOf ?? null,
+            parentsOf: active.closest<HTMLElement>('[data-parents-of]')?.dataset.parentsOf ?? null,
           }
         : null;
     const focusedCardKey = previousFocus?.cardKey ?? null;
@@ -664,6 +850,9 @@ export function createTreeView(
         cards.append(renderUnionBar(union));
         for (const partner of union.partners) {
           cards.append(renderCard(node, { partner, union }));
+          if (!partner.reference && parentsOf(graph, partner.personId).length > 0) {
+            cards.append(renderParentsLink(partner, node.hue));
+          }
         }
       }
       if (node.switcher) cards.append(renderSwitcher(node, node.switcher));
@@ -685,7 +874,9 @@ export function createTreeView(
           ? focusUnionBar(focusedUnionId)
           : previousFocus.relationsOf
             ? focusSwitcher(previousFocus.relationsOf)
-            : false;
+            : previousFocus.parentsOf
+              ? focusParentsLink(previousFocus.parentsOf)
+              : false;
       if (!restored) {
         if (navFocusId) focusPersonCard(navFocusId, true);
         else stage.focus({ preventScroll: true });
@@ -809,6 +1000,7 @@ export function createTreeView(
     if (aliases && !spouse) body.append(element('p', 'person-card__place', aliases));
     const relation = spouse ? unionMeta(unionOf(spouse.union.unionId)) : '';
     if (relation) body.append(element('p', 'person-card__relation', relation));
+    card.classList.toggle('is-found', found?.cardKey === key);
     if (person.bio && !spouse) body.append(element('p', 'person-card__bio', person.bio));
 
     card.append(avatar, body);
@@ -886,6 +1078,43 @@ export function createTreeView(
     return card;
   }
 
+  /**
+   * Atalho para os pais de um cônjuge, que não aparecem nesta árvore. Fica
+   * fora do cartão porque um botão não pode conter outro.
+   */
+  function renderParentsLink(partner: LayoutPartner, hue: number): HTMLElement {
+    const person = personOf(partner.personId);
+    const parents = parentsOf(graph, partner.personId)
+      .map((parent) => parent.name)
+      .join(' e ');
+    const link = element('div', 'parents-link', '↑ pais');
+    link.style.left = `${partner.cardX + partner.cardWidth - 64}px`;
+    link.style.top = `${partner.cardY - 13}px`;
+    link.style.setProperty('--hue', String(hue));
+    link.dataset.parentsOf = partner.personId;
+    link.tabIndex = 0;
+    link.setAttribute('role', 'button');
+    link.setAttribute('aria-label', `Ver os pais de ${person.name}: ${parents}`);
+    link.title = `Pais de ${firstName(person.name)}: ${parents}`;
+    link.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      goToParentsOf(partner.personId);
+    });
+    return link;
+  }
+
+  function focusParentsLink(personId: PersonId): boolean {
+    const link = world.querySelector<HTMLElement>(`[data-parents-of="${CSS.escape(personId)}"]`);
+    link?.focus({ preventScroll: true });
+    return link !== null;
+  }
+
+  function goToParentsOf(personId: PersonId): void {
+    const [parent] = parentsOf(graph, personId);
+    if (parent) goToParent(parent.id, personId);
+  }
+
   function arrowDirection(key: string): NavigationDirection | null {
     if (key === 'ArrowLeft') return 'left';
     if (key === 'ArrowRight') return 'right';
@@ -951,6 +1180,7 @@ export function createTreeView(
     // Entre os dois cartões só cabe o ♥; nomes e situação ficam nos cartões.
     const pill = viewMode === 'relationship';
     bar.classList.toggle('union-bar--pill', pill);
+    bar.classList.toggle('is-found', found?.unionId === union.unionId);
     bar.style.left = `${union.barX}px`;
     bar.style.top = `${union.barY}px`;
     bar.style.width = `${union.barWidth}px`;
@@ -1289,6 +1519,11 @@ export function createTreeView(
       useSwitcher(switcherTarget.dataset.relationsOf, false);
       return;
     }
+    const parentsTarget = target?.closest<HTMLElement>('[data-parents-of]');
+    if (parentsTarget?.dataset.parentsOf) {
+      goToParentsOf(parentsTarget.dataset.parentsOf);
+      return;
+    }
     const editUnionTarget = target?.closest<HTMLElement>('[data-edit-union]');
     const editPersonTarget = target?.closest<HTMLElement>('[data-person-id]');
     if (editing) {
@@ -1365,7 +1600,10 @@ export function createTreeView(
       return;
     }
 
-    if (event.key === '+' || event.key === '=') {
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      searchBox.focus();
+    } else if (event.key === '+' || event.key === '=') {
       event.preventDefault();
       zoomBy(1.4);
     } else if (event.key === '-' || event.key === '_') {
@@ -1392,6 +1630,7 @@ export function createTreeView(
   }
 
   homeButton.addEventListener('click', home);
+  linkButton.addEventListener('click', () => void copyLink());
   editButton.addEventListener('click', () => options.onToggleEditor?.(rootId));
   zoomInButton.addEventListener('click', () => zoomBy(1.45));
   zoomOutButton.addEventListener('click', () => zoomBy(1 / 1.45));
@@ -1443,7 +1682,7 @@ export function createTreeView(
   hintTimer = window.setTimeout(hideHint, 9000);
 
   return {
-    setRoot: reRoot,
+    setRoot: (personId) => reRoot(personId),
     setGenerations,
     setEditing,
     updateGraph,
@@ -1457,6 +1696,8 @@ export function createTreeView(
       window.clearTimeout(swapTimer);
       window.clearTimeout(settleTimer);
       window.clearTimeout(cullTimer);
+      window.clearTimeout(foundTimer);
+      window.clearTimeout(linkTimer);
       if (frameRequest) window.cancelAnimationFrame(frameRequest);
       if (cameraFrame) window.cancelAnimationFrame(cameraFrame);
       stage.removeEventListener('wheel', onWheel);

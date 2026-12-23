@@ -74,6 +74,38 @@ const formatMoment = (iso: string | null): string => {
   }).format(date);
 };
 
+/** Parâmetro da URL com a pessoa em foco: `?pessoa=<id>`. */
+const PERSON_PARAM = 'pessoa';
+const APP_TITLE = document.title;
+
+const personFromUrl = (): string | null =>
+  new URLSearchParams(window.location.search).get(PERSON_PARAM);
+
+/** Mantém URL e título na pessoa em foco; `push` permite voltar pelo navegador. */
+function syncLocation(rootId: string, mode: 'push' | 'replace'): void {
+  if (!current) return;
+  const name = current.persons[rootId]?.name;
+  document.title = name ? `${name} · ${APP_TITLE}` : APP_TITLE;
+
+  const params = new URLSearchParams(window.location.search);
+  const next = rootId === current.meta.rootPersonId ? null : rootId;
+  if (params.get(PERSON_PARAM) === next) return;
+  if (next === null) params.delete(PERSON_PARAM);
+  else params.set(PERSON_PARAM, next);
+  const search = params.toString();
+  const url = `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`;
+  if (mode === 'push') window.history.pushState(null, '', url);
+  else window.history.replaceState(null, '', url);
+}
+
+/** Link para compartilhar: nunca leva o modo de administração. */
+function shareLink(rootId: string): string {
+  const url = new URL(window.location.pathname, window.location.origin);
+  if (fixtureMode) url.searchParams.set('familia', 'fixture');
+  url.searchParams.set(PERSON_PARAM, rootId);
+  return url.toString();
+}
+
 interface RenderOptions {
   rootId?: string;
   generations?: GenerationsSetting;
@@ -160,16 +192,16 @@ function render(data: FamilyData, options: RenderOptions = {}): void {
     rootId: options.rootId,
     generations: options.generations,
     viewMode,
-    onStateChange:
-      options.trackView === false
-        ? undefined
-        : (state) => {
-            viewStore.save({
-              rootId: state.rootId,
-              generations: state.generations,
-              viewMode: state.viewMode,
-            });
-          },
+    linkTo: shareLink,
+    onStateChange: (state) => {
+      syncLocation(state.rootId, 'push');
+      if (options.trackView === false) return;
+      viewStore.save({
+        rootId: state.rootId,
+        generations: state.generations,
+        viewMode: state.viewMode,
+      });
+    },
     onToggleEditor: adminMode ? (rootId) => {
       if (editor.isOpen()) editor.close();
       else editor.open({ personId: rootId });
@@ -178,6 +210,7 @@ function render(data: FamilyData, options: RenderOptions = {}): void {
     onEditUnion: adminMode ? (unionId) => editor.open({ unionId }) : undefined,
   });
 
+  syncLocation(view.getState().rootId, 'replace');
   editor.setDocument(data, { personId: view.getState().rootId });
   if (editor.isOpen()) view.setEditing(true);
 }
@@ -347,6 +380,10 @@ function boot(): void {
     }
   }
 
+  // Um link compartilhado vale mais que a última visita; id inexistente é ignorado.
+  const linkedId = personFromUrl();
+  if (linkedId && data.persons[linkedId]) rootId = linkedId;
+
   render(data, { rootId, generations, viewMode, trackView });
   panel.setStatus(initialStatus);
 
@@ -390,6 +427,13 @@ function setupDropTarget(): void {
 try {
   boot();
   setupDropTarget();
+  window.addEventListener('popstate', () => {
+    if (!current) return;
+    const linkedId = personFromUrl();
+    view?.setRoot(
+      linkedId && current.persons[linkedId] ? linkedId : current.meta.rootPersonId,
+    );
+  });
 } catch (error) {
   const pre = document.createElement('pre');
   pre.className = 'load-error';
