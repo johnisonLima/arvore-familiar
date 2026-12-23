@@ -1,12 +1,18 @@
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+import sharp from 'sharp';
 import type { Plugin } from 'vite';
 import { loadFamilyData } from '../src/data/load';
-import { stripImageMetadata } from '../src/domain/image-metadata';
 import { isProtected, toPublicDocument } from '../src/domain/privacy';
-import type { FamilyData } from '../src/domain/types';
+import type { FamilyData, Person } from '../src/domain/types';
 
-const IMAGE_DIR = 'img';
+const PHOTO_DIR = 'fotos';
+/** Pasta de originais em `public/`; nunca é publicada. */
+const ORIGINALS_DIR = 'img';
+/** Menor lado: o avatar de 46 px, no zoom máximo, em tela de alta densidade. */
+const PHOTO_SIDE = 256;
+const PHOTO_QUALITY = 78;
 
 /** Converte o texto de `family.json` na versão que vai para o site. */
 export function publicFamilyJson(source: string, today = new Date()): FamilyData {
@@ -20,53 +26,72 @@ export function publicFamilyJson(source: string, today = new Date()): FamilyData
   return toPublicDocument(data, today);
 }
 
+const originalPhoto = (person: Person, publicDir: string): Buffer => {
+  const photo = person.photo ?? '';
+  const inline = /^\s*data:[^,]*;base64,/i.exec(photo);
+  if (inline) return Buffer.from(photo.slice(inline[0].length), 'base64');
+
+  const file = resolve(publicDir, decodeURIComponent(photo).replace(/^\.?\//, ''));
+  if (!file.startsWith(publicDir + sep) || !existsSync(file)) {
+    throw new Error(`Foto de ${person.name} (${person.id}) não encontrada em public/: ${photo}`);
+  }
+  return readFileSync(file);
+};
+
+/** Reduz e converte para WebP. O `sharp` não copia metadados para a saída. */
+export const thumbnail = (image: Buffer): Promise<Buffer> =>
+  sharp(image)
+    .rotate()
+    .resize(PHOTO_SIDE, PHOTO_SIDE, { fit: 'outside', withoutEnlargement: true })
+    .webp({ quality: PHOTO_QUALITY })
+    .toBuffer();
+
 /**
- * Só no build: troca `family.json` pela cópia pública e deixa em `dist/img`
- * apenas as imagens que essa cópia usa, sem metadados.
+ * Só no build: troca `family.json` pela cópia pública e publica cada foto como
+ * um WebP pequeno em `fotos/`, com nome que não identifica a pessoa.
  */
 export function publicDataPlugin(): Plugin {
-  let imageDir = '';
-  let photos: string[] = [];
+  let base = '/';
+  let publicDir = '';
+  let originalsDir = '';
 
   return {
     name: 'arvore-familiar:dados-publicos',
     apply: 'build',
     enforce: 'pre',
     configResolved(config) {
-      imageDir = join(resolve(config.root, config.build.outDir), IMAGE_DIR);
+      base = config.base;
+      publicDir = resolve(config.publicDir);
+      originalsDir = join(resolve(config.root, config.build.outDir), ORIGINALS_DIR);
     },
-    transform(code, id) {
+    async transform(code, id) {
       if (!id.replaceAll('\\', '/').endsWith('/src/data/family.json')) return null;
       const today = new Date();
-      const source = JSON.parse(code) as FamilyData;
       const data = publicFamilyJson(code, today);
-      const people = Object.values(source.persons);
-      photos = Object.values(data.persons).flatMap((person) => person.photo ?? []);
+
+      let photoCount = 0;
+      let photoBytes = 0;
+      for (const person of Object.values(data.persons)) {
+        if (!person.photo) continue;
+        const image = await thumbnail(originalPhoto(person, publicDir));
+        const hash = createHash('sha256').update(image).digest('hex').slice(0, 16);
+        const fileName = `${PHOTO_DIR}/${hash}.webp`;
+        this.emitFile({ type: 'asset', fileName, source: image });
+        person.photo = `${base}${fileName}`;
+        photoCount += 1;
+        photoBytes += image.length;
+      }
+
+      const people = Object.values((JSON.parse(code) as FamilyData).persons);
       this.info(
         `${people.filter((person) => isProtected(person, today)).length} pessoa(s) publicada(s) só com o nome; ` +
-          `${people.filter((person) => person.birth?.year === undefined && !person.private).length} sem ano de nascimento (idade não verificada).`,
+          `${people.filter((person) => person.birth?.year === undefined && !person.private).length} sem ano de nascimento (idade não verificada); ` +
+          `${photoCount} foto(s), ${Math.round(photoBytes / 1024)} kB no total.`,
       );
       return { code: JSON.stringify(data), map: null };
     },
     closeBundle() {
-      if (!existsSync(imageDir)) return;
-      const files = readdirSync(imageDir);
-      const used = files.filter((name) =>
-        photos.some((photo) => {
-          const path = photo.split(/[?#]/)[0] ?? '';
-          return path.endsWith(`${IMAGE_DIR}/${name}`) || path.endsWith(`${IMAGE_DIR}/${encodeURI(name)}`);
-        }),
-      );
-      if (used.length === 0) {
-        rmSync(imageDir, { recursive: true });
-        return;
-      }
-      for (const name of files) {
-        const file = join(imageDir, name);
-        const clean = used.includes(name) ? stripImageMetadata(readFileSync(file)) : null;
-        if (clean) writeFileSync(file, clean);
-        else rmSync(file, { recursive: true });
-      }
+      rmSync(originalsDir, { recursive: true, force: true });
     },
   };
 }

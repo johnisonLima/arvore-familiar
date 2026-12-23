@@ -1,5 +1,5 @@
-import { stripPhotoMetadata } from '../domain/image-metadata';
 import { isMinor } from '../domain/privacy';
+import { preparePhoto } from './photo-upload';
 import type {
   FamilyData,
   Person,
@@ -53,6 +53,7 @@ export interface EditorPanel {
 
 type Mode = 'person' | 'new-person';
 
+const MAX_PHOTO_MB = 15;
 const STATUS_OPTIONS: Array<{ value: UnionStatus; label: string }> = [
   { value: 'married', label: 'Casados' },
   { value: 'partners', label: 'Parceiros' },
@@ -644,7 +645,7 @@ export function createEditorPanel(options: EditorPanelOptions): EditorPanel {
     upload.accept = 'image/jpeg,image/png,image/webp';
     upload.setAttribute('aria-label', 'Enviar foto');
     wrapper.append(upload);
-    const status = element('span', 'editor__hint', target?.photo ? 'Foto atual carregada.' : 'JPEG, PNG ou WebP. A imagem fica no documento deste navegador.');
+    const status = element('span', 'editor__hint', target?.photo ? 'Foto atual carregada.' : `JPEG, PNG ou WebP até ${MAX_PHOTO_MB} MB. Fotos grandes são reduzidas; a imagem fica no documento deste navegador.`);
     wrapper.append(status);
     if (target?.photo) {
       const preview = element('img', 'editor__photo-preview');
@@ -664,15 +665,15 @@ export function createEditorPanel(options: EditorPanelOptions): EditorPanel {
         upload.value = '';
         return;
       }
-      if (file.size > 3 * 1024 * 1024) {
-        status.textContent = 'A imagem deve ter até 3 MB.';
+      if (file.size > MAX_PHOTO_MB * 1024 * 1024) {
+        status.textContent = `A imagem deve ter até ${MAX_PHOTO_MB} MB.`;
         upload.value = '';
         return;
       }
-      const reader = new FileReader();
-      reader.addEventListener('load', () => {
-        if (typeof reader.result !== 'string') return;
-        const photo = stripPhotoMetadata(reader.result);
+      status.textContent = 'Preparando a foto…';
+      void preparePhoto(file).then((photo) => {
+        // Outro arquivo foi escolhido enquanto este era preparado.
+        if (upload.files?.[0] !== file) return;
         if (photo === null) {
           status.textContent = 'Não foi possível ler esta imagem. Tente outra em JPEG, PNG ou WebP.';
           upload.value = '';
@@ -680,15 +681,16 @@ export function createEditorPanel(options: EditorPanelOptions): EditorPanel {
         }
         hidden.value = photo;
         const base = target?.id ?? `p-${slugifyId((form.elements.namedItem('name') as HTMLInputElement)?.value ?? '') || 'pessoa'}`;
-        const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-        status.textContent = `Selecionada. Nome sugerido: ${base}.${extension}. Salve o documento para manter a foto.`;
+        const type = /^data:image\/(\w+)/.exec(photo)?.[1] ?? 'jpeg';
+        const extension = type === 'jpeg' ? 'jpg' : type;
+        const size = Math.max(1, Math.round((photo.length * 0.75) / 1024));
+        status.textContent = `Selecionada (${size} kB). Nome sugerido: ${base}.${extension}. Salve o documento para manter a foto.`;
         const download = element('a', 'editor__hint', 'Baixar cópia com nome sugerido');
         download.href = photo;
         download.download = `${base}.${extension}`;
         wrapper.querySelector('.editor__hint + a')?.remove();
         wrapper.append(download);
       });
-      reader.readAsDataURL(file);
     });
     return wrapper;
   }

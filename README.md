@@ -43,8 +43,8 @@ http://localhost:5173/?familia=fixture&admin=1
 O repositório guarda o documento completo; o site recebe só uma **cópia pública**, gerada em `npm run build` (`scripts/public-data-plugin.ts`):
 
 - De quem está marcado como privado e de **menores de 18 anos** ficam apenas nome, sexo e vínculos. A idade é calculada na data do build; sem o ano de nascimento ela não é conhecida, e a pessoa precisa ser marcada como privada à mão.
-- As fotos publicadas perdem os metadados (GPS, câmera, data). O editor também os remove no envio.
-- `public/img` só é publicada se alguma pessoa da cópia pública usar o arquivo.
+- As fotos são publicadas como WebP pequenos em `fotos/`, sem metadados (GPS, câmera, data) e com nomes que não identificam a pessoa. Os originais ficam no `family.json`.
+- `public/img` nunca é publicada. Uma foto também pode apontar para um arquivo de lá (`img/nome.jpg`); o build gera o WebP a partir dele.
 
 Para editar, use `npm run dev` com `?admin=1`, exporte o JSON e substitua `src/data/family.json`. **Não faça isso a partir do site publicado:** lá os dados privados já foram removidos. Por segurança, o build falha se `family.json` for uma cópia pública. Para conferir o que será publicado, use `npm run build && npm run preview`.
 
@@ -99,7 +99,7 @@ O editor cobre três blocos:
 
 Cada operação passa por mutações puras em `src/editor/mutations.ts`, é validada com `validateFamilyData` e só então substitui o documento em memória, atualiza a árvore e grava no `localStorage`. A câmera não é reenquadrada durante a edição. Excluir uma pessoa remove seus vínculos; uniões que ficarem sem parceiros são removidas e os filhos continuam no documento.
 
-O formulário aceita apelidos separados por vírgula, ponto e vírgula ou quebra de linha; eles aparecem no cartão no espaço antes usado para o local de nascimento. A foto pode ser enviada em JPEG, PNG ou WebP até 3 MB. Ela é guardada como data URL no documento local e pode aumentar bastante o JSON exportado e consumir a cota do navegador. O nome sugerido para a imagem usa o ID da pessoa; o navegador não consegue gravar o arquivo na pasta publicada do GitHub Pages. Baixe a cópia renomeada pelo link do formulário se quiser adicioná-la manualmente ao repositório.
+O formulário aceita apelidos separados por vírgula, ponto e vírgula ou quebra de linha; eles aparecem no cartão no espaço antes usado para o local de nascimento. A foto pode ser enviada em JPEG, PNG ou WebP até 15 MB. Fotos grandes são reduzidas para 640 px no maior lado, e os metadados são removidos antes de salvar. Ela fica no documento como data URL; ao publicar, o build gera uma versão ainda menor.
 
 ## Acessibilidade e teclado
 
@@ -177,6 +177,7 @@ Detalhes em [`docs/decisions.md`](docs/decisions.md).
 │   │   ├── tree-view.ts                   # câmera, cards, HUD, re-root, foco e culling
 │   │   ├── culling.ts                     # viewport do mundo e interseções
 │   │   ├── navigation.ts                  # navegação espacial entre cartões
+│   │   ├── photo-upload.ts                # reduz e limpa a foto enviada
 │   │   ├── search-box.ts                  # campo de busca (combobox)
 │   │   ├── editor-panel.ts                # formulários de edição e confirmações
 │   │   ├── data-panel.ts                  # importar, exportar e estado local

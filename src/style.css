@@ -224,6 +224,8 @@ select {
   height: 46px;
   flex: none;
   display: grid;
+  /* Linha e coluna fixas: a foto preenche o círculo em vez de esticá-lo. */
+  grid-template: 100% / 100%;
   place-items: center;
   border-radius: 50%;
   color: #fff;

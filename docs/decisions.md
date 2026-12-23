@@ -404,3 +404,19 @@ Data: 2026-12-22
 - Uma pessoa cujo nome ainda combina com o id antigo não é alterada: é o caso da própria família de exemplo.
 - Corrigir a grafia de um nome não exige mudar o id. Ids que mudarem devem entrar na lista.
 - Os testes de edição e de exportação usam `fixtures/legacy-family.json`, para não depender dos dados reais.
+
+## ADR-027 — Fotos publicadas como arquivos WebP
+
+Data: 2026-12-22
+
+**Decisão:** o build extrai as fotos do documento, gera com o `sharp` um WebP de 256 px no menor lado e o publica em `fotos/<hash>.webp`. O `family.json` continua com as fotos completas.
+
+**Motivo:** embutidas em base64, as fotos eram quase todo o JavaScript (1,87 MB), baixado e interpretado antes de qualquer coisa aparecer. Separadas, somam cerca de 170 kB, e o JavaScript cai para cerca de 110 kB.
+
+**Consequências:**
+
+- O `sharp` é dependência de desenvolvimento e não vai para o site.
+- 256 px cobrem o avatar no zoom máximo em telas de alta densidade. O nome do arquivo vem do conteúdo, então uma foto trocada nunca fica presa no cache.
+- O editor reduz fotos grandes para 640 px no envio. As fotos enviadas antes disso não foram alteradas.
+- Os `<img>` são reaproveitados entre redesenhos, e uma foto que falha dá lugar às iniciais.
+- A cópia pública traz endereços do site no lugar das fotos: mais um motivo para não usá-la como fonte (ADR-024).

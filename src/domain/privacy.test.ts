@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { publicFamilyJson } from '../../scripts/public-data-plugin';
+import sharp from 'sharp';
+import { publicFamilyJson, thumbnail } from '../../scripts/public-data-plugin';
 import { stripImageMetadata, stripPhotoMetadata } from './image-metadata';
 import { isMinor, redactPrivateData, toPublicDocument } from './privacy';
 import type { FamilyData, PartialDate } from './types';
@@ -135,5 +136,26 @@ describe('stripImageMetadata', () => {
     expect(stripPhotoMetadata('data:image/svg+xml;base64,PHN2Zy8+')).toBeNull();
     expect(stripPhotoMetadata('data:image/svg+xml,<svg/>')).toBeNull();
     expect(stripPhotoMetadata('img/ana.jpg')).toBe('img/ana.jpg');
+  });
+});
+
+describe('thumbnail', () => {
+  const photo = (width: number, height: number) =>
+    sharp({ create: { width, height, channels: 3, background: '#a63' } }).jpeg();
+
+  it('reduz, aplica a orientação e não leva metadados', async () => {
+    const source = await photo(1200, 800)
+      .withExif({ IFD0: { Copyright: 'SECRETO' } })
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    const result = await thumbnail(source);
+    const info = await sharp(result).metadata();
+    expect(info).toMatchObject({ format: 'webp', width: 256, height: 384 });
+    expect(info.exif).toBeUndefined();
+  });
+
+  it('não amplia fotos pequenas', async () => {
+    const info = await sharp(await thumbnail(await photo(120, 90).toBuffer())).metadata();
+    expect(info).toMatchObject({ width: 120, height: 90 });
   });
 });

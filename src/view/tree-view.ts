@@ -275,6 +275,8 @@ export function createTreeView(
   /** Escolhas feitas na etiqueta ⇄; valem só até recarregar a página. */
   const activeUnions = new Map<PersonId, string>();
   let relationMenu: HTMLElement | null = null;
+  const photoCache = new Map<string, { source: string; photo: HTMLImageElement }>();
+  const brokenPhotos = new Set<string>();
   /** Cartão ou união destacados depois de uma busca. */
   let found: { cardKey?: string; unionId?: string } | null = null;
   let foundTimer = 0;
@@ -959,6 +961,33 @@ export function createTreeView(
     svg.append(elementPath);
   }
 
+  /**
+   * Reaproveita o `<img>` de cada cartão: os cartões são recriados a cada
+   * redesenho, e uma imagem nova piscaria enquanto carrega. `null` quando a
+   * foto falhou, para manter as iniciais.
+   */
+  function photoElement(key: string, source: string): HTMLImageElement | null {
+    if (brokenPhotos.has(source)) return null;
+    const cached = photoCache.get(key);
+    if (cached?.source === source) return cached.photo;
+
+    const photo = element('img', 'person-card__photo');
+    photo.alt = '';
+    photo.decoding = 'async';
+    photo.loading = 'lazy';
+    photo.addEventListener('error', () => {
+      brokenPhotos.add(source);
+      photoCache.delete(key);
+      const personId = photo.closest<HTMLElement>('[data-person-id]')?.dataset.personId;
+      if (personId && graph.persons.has(personId)) {
+        photo.replaceWith(initials(personOf(personId).name));
+      }
+    });
+    photo.src = source;
+    photoCache.set(key, { source, photo });
+    return photo;
+  }
+
   /** Cartão da pessoa do nó ou, no modo Relacionamento, de um cônjuge dela. */
   function renderCard(
     node: LayoutNode,
@@ -987,10 +1016,8 @@ export function createTreeView(
     const avatar = element('div', 'person-card__avatar', initials(person.name));
     avatar.setAttribute('aria-hidden', 'true');
     if (person.photo) {
-      const photo = element('img', 'person-card__photo');
-      photo.src = person.photo;
-      photo.alt = '';
-      avatar.replaceChildren(photo);
+      const photo = photoElement(key, person.photo);
+      if (photo) avatar.replaceChildren(photo);
     }
 
     const body = element('div', 'person-card__body');
